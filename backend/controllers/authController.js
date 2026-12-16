@@ -21,6 +21,162 @@ const {
 
 const { maskEmail, maskUsn } = require("../utils/secure");
 
+// @desc   Open self-registration for new users (students)
+// @route  POST /api/auth/student/signup
+const studentSignup = asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const rawEmail = String(body.email || "").trim().toLowerCase();
+    const rawPassword = typeof body.password === "string" ? body.password : "";
+    const rawUsn = body.usn ? normalizeUsn(body.usn) : "";
+
+    const nameCheck = validateSafeProfileField(body.name, "Full name", { min: 2, max: 80, required: true });
+    if (!nameCheck.valid) {
+        return res.status(400).json({ success: false, field: "name", message: nameCheck.message });
+    }
+    if (!rawEmail || rawEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+        return res.status(400).json({ success: false, field: "email", message: "Please enter a valid email address." });
+    }
+    if (!rawPassword || rawPassword.length < 6 || rawPassword.length > 72) {
+        return res.status(400).json({ success: false, field: "password", message: "Password must be between 6 and 72 characters." });
+    }
+    if (rawUsn && !/^[A-Z0-9_-]{3,20}$/.test(rawUsn)) {
+        return res.status(400).json({ success: false, field: "usn", message: "USN must be 3-20 letters, numbers, or hyphens." });
+    }
+
+    const existingEmail = await User.findOne({ email: rawEmail }).select("_id").lean();
+    if (existingEmail) {
+        return res.status(409).json({ success: false, field: "email", message: "An account with this email already exists. Please log in." });
+    }
+
+    if (rawUsn) {
+        const existingUsn = await User.findOne({ usn: rawUsn }).select("_id").lean();
+        if (existingUsn) {
+            return res.status(409).json({ success: false, field: "usn", message: `USN '${rawUsn}' is already registered. Please log in.` });
+        }
+    }
+
+    let preferredName = nameCheck.value.split(" ")[0].slice(0, 40);
+    if (body.preferredName !== undefined && String(body.preferredName).trim() !== "") {
+        const nickCheck = validateSafeProfileField(body.preferredName, "Preferred name", { min: 1, max: 40, required: true });
+        if (!nickCheck.valid) {
+            return res.status(400).json({ success: false, field: "preferredName", message: nickCheck.message });
+        }
+        preferredName = nickCheck.value;
+    }
+
+    let bio = "";
+    if (body.bio !== undefined && String(body.bio).trim() !== "") {
+        const bioCheck = validateSafeProfileField(body.bio, "Bio", { min: 0, max: 300, required: false });
+        if (!bioCheck.valid) {
+            return res.status(400).json({ success: false, field: "bio", message: bioCheck.message });
+        }
+        bio = bioCheck.value;
+    }
+
+    let preferences = { genres: [], authors: [], subjects: [] };
+    let quizCompleted = false;
+    let storedQuizAnswers = null;
+    if (body.quizAnswers) {
+        const quizEval = evaluateQuizSubmission(body.quizAnswers);
+        if (!quizEval.valid) {
+            return res.status(400).json({ success: false, field: "quizAnswers", message: quizEval.error || "Please complete all 6 quiz questions." });
+        }
+        preferences = { genres: quizEval.genres || [], authors: [], subjects: [] };
+        quizCompleted = true;
+        storedQuizAnswers = body.quizAnswers;
+    }
+
+    const CollegeStudent = require("../models/collegeStudent");
+    const roster = await CollegeStudent.findOne({
+        $or: [{ email: rawEmail }, ...(rawUsn ? [{ usn: rawUsn }] : [])],
+        active: true,
+    });
+
+    const finalUsn = rawUsn || (roster && !roster.claimedBy ? roster.usn : undefined);
+    if (finalUsn && finalUsn !== rawUsn) {
+        const collision = await User.findOne({ usn: finalUsn }).select("_id").lean();
+        if (collision) {
+            return res.status(409).json({ success: false, field: "usn", message: "An account already exists for this college record. Please log in." });
+        }
+    }
+
+    const branch = String(body.branch || body.department || (roster && roster.branch) || "").trim();
+    const college = String(body.college || (roster && roster.college) || "").trim();
+    const semester = String(body.semester || (roster && roster.semester) || "").trim();
+    const mobile = String(body.mobile || body.phone || (roster && roster.mobile) || "").trim();
+    const dob = body.dob ? normalizeDob(body.dob) : (roster && roster.dob ? roster.dob : "");
+    if (branch) preferences.subjects = [branch];
+
+    let user;
+    try {
+        user = await User.create({
+            name: nameCheck.value,
+            email: rawEmail,
+            password: rawPassword,
+            role: "student",
+            usn: finalUsn,
+            dob: dob || undefined,
+            branch,
+            department: branch,
+            college,
+            semester,
+            mobile,
+            preferredName,
+            bio,
+            preferences,
+            quizCompleted,
+            quizAnswers: storedQuizAnswers,
+            registrationCompleted: true,
+            onboardingStep: "completed",
+            accountStatus: "active",
+            tokenVersion: 0,
+        });
+    } catch (err) {
+        if (err && err.code === 11000) {
+            return res.status(409).json({ success: false, message: "An account with this email or USN already exists." });
+        }
+        throw err;
+    }
+
+    if (roster && !roster.claimedBy && roster.email === rawEmail) {
+        await CollegeStudent.updateOne(
+            { _id: roster._id, claimedBy: null },
+            { $set: { claimedBy: user._id, claimedAt: new Date() } }
+        ).catch(() => { });
+    }
+
+    try {
+        const emailEventService = require("../services/emailEventService");
+        emailEventService.onUserRegistered(user).catch((e) => console.warn("Welcome email note:", e.message));
+    } catch (e) { }
+
+    const token = generateToken(user);
+    return res.status(201).json({
+        success: true,
+        message: "Account created successfully.",
+        data: {
+            _id: user._id,
+            name: user.name,
+            email: user.email,
+            usn: user.usn || "",
+            dob: user.dob || "",
+            role: user.role,
+            branch: user.branch || "",
+            college: user.college || "",
+            semester: user.semester || "",
+            mobile: user.mobile || "",
+            preferredName: user.preferredName,
+            bio: user.bio || "",
+            preferences: user.preferences,
+            registrationCompleted: true,
+            quizCompleted: Boolean(user.quizCompleted),
+            quizAnswers: user.quizAnswers || null,
+            onboardingStep: "completed",
+            token,
+        },
+    });
+});
+
 // @desc   Legacy register (Retired)
 // @route  POST /api/auth/register
 const registerUser = asyncHandler(async (req, res) => {
@@ -113,7 +269,8 @@ const studentLogin = asyncHandler(async (req, res) => {
             college: user.college,
             semester: user.semester,
             registrationCompleted: user.registrationCompleted,
-            quizCompleted: user.quizCompleted,
+            quizCompleted: Boolean(user.quizCompleted),
+            quizAnswers: user.quizAnswers || null,
             preferredName: user.preferredName,
             bio: user.bio,
             preferences: user.preferences,
@@ -431,7 +588,8 @@ const completeOnboarding = asyncHandler(async (req, res) => {
             college: user.college,
             semester: user.semester,
             registrationCompleted: user.registrationCompleted,
-            quizCompleted: user.quizCompleted,
+            quizCompleted: Boolean(user.quizCompleted),
+            quizAnswers: user.quizAnswers || null,
             preferredName: user.preferredName,
             bio: user.bio,
             preferences: user.preferences,
@@ -458,14 +616,35 @@ const updatePreferences = asyncHandler(async (req, res) => {
         Array.isArray(v)
             ? v.map((x) => String(x).trim().slice(0, 60)).filter(Boolean).slice(0, 20)
             : null;
-    const incoming = (req.body && req.body.preferences) || {};
+    const body = req.body || {};
+    const incoming = body.preferences || {};
+
+    let evaluatedGenres = null;
+    if (body.quizAnswers && typeof body.quizAnswers === "object") {
+        const quizEval = evaluateQuizSubmission(body.quizAnswers);
+        if (!quizEval.valid) {
+            res.status(400);
+            throw new Error(quizEval.error || "Please complete all 6 questions in the reading quiz.");
+        }
+        evaluatedGenres = quizEval.genres || [];
+        user.quizAnswers = body.quizAnswers;
+        user.quizCompleted = true;
+    } else if (Array.isArray(incoming.genres) && incoming.genres.length > 0) {
+        user.quizCompleted = true;
+    }
+
     user.preferences = {
-        genres:   sanitizeStringArray(incoming.genres)   ?? (user.preferences ? user.preferences.genres   : undefined),
-        authors:  sanitizeStringArray(incoming.authors)  ?? (user.preferences ? user.preferences.authors  : undefined),
-        subjects: sanitizeStringArray(incoming.subjects) ?? (user.preferences ? user.preferences.subjects : undefined),
+        genres:   sanitizeStringArray(incoming.genres)   ?? evaluatedGenres ?? (user.preferences ? user.preferences.genres   : []),
+        authors:  sanitizeStringArray(incoming.authors)  ?? (user.preferences ? user.preferences.authors  : []),
+        subjects: sanitizeStringArray(incoming.subjects) ?? (user.preferences ? user.preferences.subjects : (user.branch ? [user.branch] : [])),
     };
     await user.save();
-    res.json({ success: true, data: user.preferences });
+    res.json({
+        success: true,
+        data: user.preferences,
+        quizCompleted: Boolean(user.quizCompleted),
+        quizAnswers: user.quizAnswers || null,
+    });
 });
 
 // @desc   Get user email notification preferences
@@ -658,6 +837,7 @@ const registerStep2 = asyncHandler(async (req, res) => {
             preferences: user.preferences,
             registrationCompleted: true,
             quizCompleted: true,
+            quizAnswers: user.quizAnswers || null,
             onboardingStep: "completed",
             token,
         },
@@ -788,6 +968,7 @@ module.exports = {
     maskEmail,
     maskUsn,
     registerUser,
+    studentSignup,
     registerStep1,
     registerStep2,
     getOnboardingStatus,

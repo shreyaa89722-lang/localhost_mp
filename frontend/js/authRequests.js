@@ -23,6 +23,7 @@
 
   var ENDPOINTS = {
     STUDENT_LOGIN: "/api/auth/student/login",
+    STUDENT_SIGNUP: "/api/auth/student/signup",
     STUDENT_REGISTER_START: "/api/auth/student/register/start",
     STUDENT_REGISTER_VERIFY: "/api/auth/student/register/verify",
     STUDENT_REGISTER_COMPLETE: "/api/auth/register-step2",
@@ -42,6 +43,21 @@
       email: String(email || "").trim().toLowerCase(),
       password: String(password || ""),
     };
+  }
+
+  function buildStudentSignupPayload(params) {
+    params = params || {};
+    var payload = {
+      name: String(params.name || "").trim(),
+      email: String(params.email || "").trim().toLowerCase(),
+      password: String(params.password || ""),
+    };
+    if (params.usn) payload.usn = String(params.usn).trim().toUpperCase();
+    if (params.dob) payload.dob = String(params.dob).trim();
+    if (params.preferredName) payload.preferredName = String(params.preferredName).trim();
+    if (params.bio) payload.bio = String(params.bio).trim();
+    if (params.quizAnswers) payload.quizAnswers = params.quizAnswers;
+    return payload;
   }
 
   function buildRegisterStartPayload(email, usn) {
@@ -175,6 +191,7 @@
     ENDPOINTS: ENDPOINTS,
     escapeHtml: escapeHtml,
     buildStudentLoginPayload: buildStudentLoginPayload,
+    buildStudentSignupPayload: buildStudentSignupPayload,
     buildRegisterStartPayload: buildRegisterStartPayload,
     buildRegisterVerifyPayload: buildRegisterVerifyPayload,
     buildRegisterCompletePayload: buildRegisterCompletePayload,

@@ -1,6 +1,7 @@
 const express = require("express");
 const {
   createBook,
+  createP2PListing,
   getBooks,
   getBookById,
   updateBook,
@@ -14,6 +15,8 @@ const router = express.Router();
 router.route("/")
   .get(getBooks)
   .post(protect, authorize("librarian", "admin"), bookRules, validate, createBook);
+
+router.post("/p2p", protect, authorize("student", "librarian", "admin"), bookRules, validate, createP2PListing);
 
 router.route("/:id")
   .get(getBookById)

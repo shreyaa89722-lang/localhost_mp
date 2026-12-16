@@ -125,7 +125,8 @@ function studentPayload(user, token) {
         preferences: user.preferences || { genres: [], authors: [], subjects: [] },
         emailPreferences: user.emailPreferences,
         registrationCompleted: user.registrationCompleted !== false,
-        quizCompleted: user.quizCompleted !== false,
+        quizCompleted: Boolean(user.quizCompleted),
+        quizAnswers: user.quizAnswers || null,
         onboardingStep: user.onboardingStep || "completed",
         token,
     };

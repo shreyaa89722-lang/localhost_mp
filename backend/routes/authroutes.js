@@ -2,6 +2,7 @@ const express = require("express");
 const {
     checkEmail,
     registerUser,
+    studentSignup,
     registerStep1,
     registerStep2,
     getOnboardingStatus,
@@ -179,6 +180,7 @@ router.post("/check-email", checkEmailIpLimiter, checkEmail);
 router.post("/verify-role-eligibility", verifyRoleEligibility);
 
 // --- Student registration endpoints ---
+router.post("/student/signup", registerStartLimiter, studentSignup);
 router.post("/student/register/start", registerStartLimiter, studentRegisterStart);
 router.post("/student/register/verify", verifyIpLimiter, verifyAccountLimiter, studentRegisterVerify);
 router.post("/register-step2", protectOnboarding, registerStep2);

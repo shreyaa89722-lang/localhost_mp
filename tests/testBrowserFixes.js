@@ -130,7 +130,22 @@ async function main() {
     "bridge.js falls back to 'http://localhost:5000/api' under file://"
   );
 
-  const indexHtml = fs.readFileSync(path.resolve(__dirname, "../frontend/index.html"), "utf8");
+  const readAllFiles = (dir) => {
+    if (!fs.existsSync(dir)) return "";
+    let acc = "";
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) acc += readAllFiles(full);
+      else if (/\.(js|jsx|css|html)$/i.test(entry.name)) acc += "\n" + fs.readFileSync(full, "utf8");
+    }
+    return acc;
+  };
+  const indexHtml =
+    fs.readFileSync(path.resolve(__dirname, "../frontend/index.html"), "utf8") +
+    "\n" +
+    fs.readFileSync(path.resolve(__dirname, "../frontend/js/legacyRuntime.js"), "utf8") +
+    "\n" +
+    readAllFiles(path.resolve(__dirname, "../frontend/src"));
   assert(
     /www\.googleapis\.com\/books\/v1\/volumes/.test(indexHtml) && /openlibrary\.org\/search\.json/.test(indexHtml),
     "index.html keeps real Google Books and OpenLibrary cover lookup features"

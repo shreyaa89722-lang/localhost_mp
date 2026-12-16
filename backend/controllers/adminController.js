@@ -289,6 +289,150 @@ const createLibrarian = asyncHandler(async (req, res) => {
     });
 });
 
+// 5.4b POST /api/admin/users (Admin creates Student, Librarian, or Admin account)
+const createUserByAdmin = asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const name = String(body.name || "").trim();
+    const email = String(body.email || "").trim().toLowerCase();
+    const role = String(body.role || "student").trim().toLowerCase();
+    const rawPassword = typeof body.password === "string" ? body.password : "";
+    const department = String(body.department || body.branch || "").trim();
+    const usn = body.usn ? String(body.usn).replace(/\s+/g, "").toUpperCase() : "";
+    const librarianId = body.librarianId ? String(body.librarianId).trim().toUpperCase() : "";
+    const adminId = body.adminId ? String(body.adminId).trim().toUpperCase() : "";
+
+    if (!name || name.length < 2 || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success: false, message: "Valid full name and email are required." });
+    }
+    if (!["student", "librarian", "admin"].includes(role)) {
+        return res.status(400).json({ success: false, message: "Role must be 'student', 'librarian', or 'admin'." });
+    }
+    if (role === "librarian" && !/^[A-Z0-9_-]{3,20}$/.test(librarianId)) {
+        return res.status(400).json({ success: false, message: "Librarian Staff ID is required (e.g. LIB-002)." });
+    }
+    if (role === "admin" && !/^[A-Z0-9_-]{3,20}$/.test(adminId)) {
+        return res.status(400).json({ success: false, message: "Admin Staff ID is required (e.g. ADMIN-002)." });
+    }
+    if (rawPassword && (rawPassword.length < 6 || rawPassword.length > 72)) {
+        return res.status(400).json({ success: false, message: "Password must be between 6 and 72 characters." });
+    }
+
+    if (await User.findOne({ email }).lean()) {
+        return res.status(409).json({ success: false, message: "An account with this email already exists." });
+    }
+    if (role === "librarian" && (await User.findOne({ librarianId }).lean())) {
+        return res.status(409).json({ success: false, message: "A librarian with this Staff ID already exists." });
+    }
+    if (role === "admin" && (await User.findOne({ adminId }).lean())) {
+        return res.status(409).json({ success: false, message: "An admin with this Staff ID already exists." });
+    }
+    if (usn && (await User.findOne({ usn }).lean())) {
+        return res.status(409).json({ success: false, message: "A user with this USN already exists." });
+    }
+
+    const hasExplicitPassword = rawPassword.length >= 6;
+    const passwordToStore = hasExplicitPassword ? rawPassword : crypto.randomBytes(32).toString("base64");
+
+    const newUser = await User.create({
+        name,
+        email,
+        role,
+        password: passwordToStore,
+        usn: usn || undefined,
+        librarianId: role === "librarian" ? librarianId : undefined,
+        adminId: role === "admin" ? adminId : undefined,
+        department: department || (role === "librarian" ? "Library Administration" : ""),
+        branch: department || "",
+        preferredName: name.split(" ")[0].slice(0, 40),
+        registrationCompleted: true,
+        quizCompleted: role !== "student",
+        onboardingStep: "completed",
+        accountStatus: "active",
+        tokenVersion: 1,
+    });
+
+    if (!hasExplicitPassword) {
+        const setupTokenHex = crypto.randomBytes(32).toString("hex");
+        await OneTimeCode.create({
+            purpose: "reset",
+            email,
+            codeHash: sha256(setupTokenHex),
+            meta: { kind: "setup", userId: newUser._id },
+            attempts: 0,
+            maxAttempts: 5,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        });
+        (async () => {
+            try {
+                const clientOrigin = (process.env.CLIENT_URL || "").split(",").map(s => s.trim()).find(Boolean) || "http://localhost:3000";
+                const setupUrl = `${clientOrigin}/#set-password=${setupTokenHex}`;
+                await sendRawEmail({
+                    to: email,
+                    subject: "BookNexus Account Created - Set Your Password",
+                    html: `<p>Hello ${name},</p><p>An administrator created your BookNexus <strong>${role}</strong> account.</p><p><a href="${setupUrl}">Set Your Password</a></p>`,
+                });
+            } catch (err) {
+                console.warn("[AdminController] Account setup email error:", err.message);
+            }
+        })();
+    }
+
+    await AuditLog.create({
+        actor: req.user._id,
+        target: newUser._id,
+        action: "CREATE_USER",
+        changes: { email, role, librarianId: librarianId || undefined, adminId: adminId || undefined, usn: usn || undefined },
+        ip: req.ip || "",
+    });
+
+    const safeUser = await User.findById(newUser._id).select(SAFE_PROJECTION).lean();
+    return res.status(201).json({
+        success: true,
+        message: hasExplicitPassword
+            ? `${role.charAt(0).toUpperCase() + role.slice(1)} account created successfully.`
+            : `${role.charAt(0).toUpperCase() + role.slice(1)} account created and setup link dispatched.`,
+        user: safeUser,
+    });
+});
+
+// 5.4c DELETE /api/admin/users/:id
+const deleteUserByAdmin = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ success: false, message: "Invalid user ID format." });
+    }
+    const target = await User.findById(id);
+    if (!target) {
+        return res.status(404).json({ success: false, message: "User not found." });
+    }
+    if (target._id.equals(req.user._id)) {
+        return res.status(403).json({ success: false, message: "You cannot delete the admin account you are signed in with." });
+    }
+    if (target.role === "admin") {
+        const activeAdmins = await User.countDocuments({ role: "admin", accountStatus: "active", _id: { $ne: target._id } });
+        if (activeAdmins < 1) {
+            return res.status(403).json({ success: false, message: "At least one active admin account must remain." });
+        }
+    }
+
+    const CollegeStudent = require("../models/collegeStudent");
+    await CollegeStudent.updateMany({ claimedBy: target._id }, { $set: { claimedBy: null, claimedAt: null } }).catch(() => { });
+    await User.deleteOne({ _id: target._id });
+
+    await AuditLog.create({
+        actor: req.user._id,
+        target: target._id,
+        action: "DELETE_USER",
+        changes: { email: target.email, role: target.role, name: target.name },
+        ip: req.ip || "",
+    });
+
+    return res.status(200).json({
+        success: true,
+        message: `Removed ${target.role} account (${target.email}).`,
+    });
+});
+
 // 5.5 POST /api/admin/users/:id/send-reset
 const sendUserReset = asyncHandler(async (req, res) => {
     const { id } = req.params;
@@ -411,6 +555,8 @@ module.exports = {
     updateUser,
     updateUserStatus,
     createLibrarian,
+    createUserByAdmin,
+    deleteUserByAdmin,
     sendUserReset,
     clearRegistrationLock,
     getAuditLogs,

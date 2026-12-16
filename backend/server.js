@@ -79,6 +79,7 @@ app.use(helmet({
 }));
 
 app.use(express.json({
+  limit: "2mb",
   verify: (req, res, buf) => {
     req.rawBody = buf.toString();
   }

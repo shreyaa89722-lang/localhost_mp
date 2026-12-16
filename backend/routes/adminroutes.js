@@ -6,6 +6,8 @@ const {
     updateUser,
     updateUserStatus,
     createLibrarian,
+    createUserByAdmin,
+    deleteUserByAdmin,
     sendUserReset,
     clearRegistrationLock,
     getAuditLogs,
@@ -29,8 +31,10 @@ router.use(adminActionLimiter);
 
 // User management endpoints
 router.get("/users", getUsers);
+router.post("/users", createUserByAdmin);
 router.put("/users/:id", updateUser);
 router.put("/users/:id/status", updateUserStatus);
+router.delete("/users/:id", deleteUserByAdmin);
 router.post("/librarians", createLibrarian);
 router.post("/users/:id/send-reset", sendUserReset);
 

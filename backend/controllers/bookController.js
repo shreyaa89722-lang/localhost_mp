@@ -32,7 +32,15 @@ function canModifyBook(book, user) {
     return user.role === "librarian";
 }
 
-// @desc   Create a library book (librarian / admin only; frontend does not create P2P listings via API)
+function normalizeBookCondition(raw) {
+    const val = String(raw || "good").trim().toLowerCase();
+    if (val === "new" || val === "like new" || val === "excellent") return "new";
+    if (val === "fair") return "fair";
+    if (val === "worn") return "worn";
+    return "good";
+}
+
+// @desc   Create a library book (librarian / admin only; frontend does not create P2P listings via /api/books)
 // @route  POST /api/books
 const createBook = asyncHandler(async (req, res) => {
     if (req.user.role !== "librarian" && req.user.role !== "admin") {
@@ -40,12 +48,15 @@ const createBook = asyncHandler(async (req, res) => {
         throw new Error("Only librarians or administrators can create library books");
     }
 
-    const { title, author, genre, subject, description, coverUrl, condition } = req.body || {};
+    const { title, author, genre, subject, description, coverUrl, condition, isbn, totalCopies, edition, publisher, year } = req.body || {};
 
     if (!title || !author || !genre || !subject) {
         res.status(400);
         throw new Error("title, author, genre and subject are required");
     }
+
+    const copies = Math.max(1, Math.min(50, Math.round(Number(totalCopies) || 1)));
+    const parsedYear = Number(year);
 
     const book = await Book.create({
         title: String(title).trim(),
@@ -54,13 +65,84 @@ const createBook = asyncHandler(async (req, res) => {
         subject: String(subject).trim(),
         description: description !== undefined ? String(description) : "",
         coverUrl: coverUrl !== undefined ? String(coverUrl) : "",
-        condition: condition || "good",
+        isbn: isbn !== undefined ? String(isbn).trim() : "",
+        condition: normalizeBookCondition(condition),
+        conditionLabel: condition ? String(condition).trim() : "Good",
         listingType: "library",
         owner: null,
         availability: "available",
         rentalPricePerWeek: 0,
+        totalCopies: copies,
+        availableCopies: copies,
+        edition: edition ? String(edition).trim() : "",
+        publisher: publisher ? String(publisher).trim() : "",
+        ...(Number.isInteger(parsedYear) && parsedYear >= 1900 && parsedYear <= 2100 ? { year: parsedYear } : {}),
     });
 
+    res.status(201).json({ success: true, data: book });
+});
+
+// @desc   Create a peer rental book listing (authenticated student / staff)
+// @route  POST /api/books/p2p
+const createP2PListing = asyncHandler(async (req, res) => {
+    const {
+        title,
+        author,
+        genre,
+        subject,
+        description,
+        coverUrl,
+        condition,
+        isbn,
+        rentalPricePerWeek,
+        deposit,
+        totalCopies,
+        edition,
+        publisher,
+        year,
+        ownerRoll,
+        ownerAnonId,
+    } = req.body || {};
+
+    if (!title || !author || !genre || !subject) {
+        res.status(400);
+        throw new Error("title, author, genre and subject are required");
+    }
+
+    const price = Math.max(1, Math.round(Number(rentalPricePerWeek) || 0));
+    const dep = Math.max(0, Math.round(Number(deposit) || 0));
+    const copies = Math.max(1, Math.min(10, Math.round(Number(totalCopies) || 1)));
+    const parsedYear = Number(year);
+    const derivedRoll =
+        String(ownerRoll || req.user.usn || req.user.staffId || req.user.adminId || req.user.librarianId || req.user._id || "").trim();
+    const derivedAnon =
+        String(ownerAnonId || req.user.preferredName || (req.user.name ? req.user.name.split(" ")[0] : "Lender")).trim();
+
+    const book = await Book.create({
+        title: String(title).trim(),
+        author: String(author).trim(),
+        genre: String(genre).trim(),
+        subject: String(subject).trim(),
+        description: description !== undefined ? String(description) : "",
+        coverUrl: coverUrl !== undefined ? String(coverUrl) : "",
+        isbn: isbn !== undefined ? String(isbn).trim() : "",
+        condition: normalizeBookCondition(condition),
+        conditionLabel: condition ? String(condition).trim() : "Good",
+        listingType: "p2p",
+        owner: req.user._id,
+        ownerRoll: derivedRoll,
+        ownerAnonId: derivedAnon,
+        availability: "available",
+        rentalPricePerWeek: price,
+        deposit: dep,
+        totalCopies: copies,
+        availableCopies: copies,
+        edition: edition ? String(edition).trim() : "",
+        publisher: publisher ? String(publisher).trim() : "",
+        ...(Number.isInteger(parsedYear) && parsedYear >= 1900 && parsedYear <= 2100 ? { year: parsedYear } : {}),
+    });
+
+    await book.populate("owner", "name email usn staffId adminId librarianId preferredName");
     res.status(201).json({ success: true, data: book });
 });
 
@@ -78,7 +160,11 @@ const getBooks = asyncHandler(async (req, res) => {
     const skip = (Number(page) - 1) * Number(limit);
 
     const [books, total] = await Promise.all([
-        Book.find(filter).populate("owner", "name email").skip(skip).limit(Number(limit)).sort({ createdAt: -1 }),
+        Book.find(filter)
+            .populate("owner", "name email usn staffId adminId librarianId preferredName")
+            .skip(skip)
+            .limit(Math.min(1000, Math.max(1, Number(limit) || 20)))
+            .sort({ createdAt: -1 }),
         Book.countDocuments(filter),
     ]);
 
@@ -179,4 +265,4 @@ const deleteBook = asyncHandler(async (req, res) => {
     res.json({ success: true, message: "Book deleted" });
 });
 
-module.exports = { createBook, getBooks, getBookById, updateBook, deleteBook };
+module.exports = { createBook, createP2PListing, getBooks, getBookById, updateBook, deleteBook };

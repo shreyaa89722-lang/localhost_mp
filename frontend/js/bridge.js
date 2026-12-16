@@ -92,7 +92,22 @@
 
   function resetClientToGuestState() {
     authToken = null;
+    window.__openSelfSignup = false;
+    window.__currentAuthEmail = '';
+    window.__currentAuthStatus = '';
+    window.__currentAuthUsn = '';
     clearOnboardingState();
+    const authModalEl = document.getElementById('authModal');
+    if (authModalEl) {
+      authModalEl.classList.add('hidden');
+      authModalEl.classList.remove('mg-go', 'mg-open');
+      authModalEl.style.display = '';
+      authModalEl.style.opacity = '';
+      authModalEl.style.transition = '';
+    }
+    if (typeof window.nxaView === 'function') {
+      try { window.nxaView('ch'); } catch (e) {}
+    }
     localStorage.removeItem('booknexus_token');
     localStorage.removeItem('bookhive_token');
     localStorage.removeItem('currentUser');
@@ -208,39 +223,79 @@
 
   async function syncBackendBooks() {
     try {
-      const res = await fetch(`${API_BASE}/books`);
+      const res = await fetch(`${API_BASE}/books?limit=500`);
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.success && Array.isArray(data.data) && data.data.length > 0) {
         console.log(`✅ Synced ${data.data.length} books from MongoDB backend.`);
         let nextNumericId = 10000;
+        const mapLegacyGenre = (g) => {
+          const s = String(g || '').toLowerCase();
+          if (s.includes('computer') || s.includes('ai') || s.includes('software')) return 'cs';
+          if (s.includes('math')) return 'math';
+          if (s.includes('science')) return 'sci';
+          if (s.includes('engineer') || s.includes('textbook')) return 'eng';
+          if (s.includes('business') || s.includes('econ')) return 'bus';
+          return 'lit';
+        };
         data.data.forEach(bb => {
-          const exists = booksData.some(b => b.title.toLowerCase() === bb.title.toLowerCase());
-          if (!exists) {
-            nextNumericId++;
-            booksData.unshift({
-              id: nextNumericId,
-              backendId: bb._id,
-              mongoId: bb._id,
-              title: bb.title,
-              author: bb.author,
-              genre: bb.genre ? bb.genre.toLowerCase().replace(/\s+/g, '-') : 'cs',
-              genreLabel: bb.genre || 'Computer Science',
-              type: bb.listingType === 'p2p' ? 'rent' : 'library',
-              price: bb.listingType === 'p2p' ? `₹${bb.rentalPricePerWeek || 50}/wk` : 'Free (Library)',
-              numericPrice: bb.rentalPricePerWeek || 0,
-              available: bb.availability === 'available',
-              totalCopies: 5,
-              availableCopies: bb.availability === 'available' ? 5 : 0,
-              description: bb.description || 'University academic textbook.',
-              location: 'Main Campus Central Library Desk',
-              condition: bb.condition || 'good',
-              demand: 15,
-              cover: bb.coverUrl || (typeof window.bnxCoverArt === 'function' ? window.bnxCoverArt({ title: bb.title, author: bb.author, genre: bb.genre }) : ('data:image/svg+xml;utf8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 300 450\'%3E%3Crect width=\'300\' height=\'450\' fill=\'%2346282A\'/ %3E%3Ctext x=\'150\' y=\'225\' text-anchor=\'middle\' fill=\'%23FBF1E6\' font-size=\'18\'%3E' + encodeURIComponent(bb.title) + '%3C/text%3E%3C/svg%3E'))
-            });
+          const ownerObj = bb.owner && typeof bb.owner === 'object' ? bb.owner : null;
+          const ownerRoll = bb.ownerRoll || (ownerObj && (ownerObj.usn || ownerObj.staffId || ownerObj.adminId || ownerObj.librarianId || ownerObj._id)) || '';
+          const ownerEmail = (ownerObj && ownerObj.email) || '';
+          const ownerId = (ownerObj && ownerObj._id) ? String(ownerObj._id) : (bb.owner ? String(bb.owner) : '');
+          const ownerName = (ownerObj && ownerObj.name) || '';
+          const ownerAnon = bb.ownerAnonId || (ownerObj && (ownerObj.preferredName || (ownerObj.name ? ownerObj.name.split(' ')[0] : ''))) || 'Campus Lender';
+          const copiesTotal = bb.totalCopies || (bb.listingType === 'p2p' ? 1 : 5);
+          const copiesAvail = bb.availableCopies !== undefined ? bb.availableCopies : (bb.availability === 'available' ? copiesTotal : 0);
+          const coverImg = bb.coverUrl || (typeof window.bnxCoverArt === 'function' ? window.bnxCoverArt({ title: bb.title, author: bb.author, genre: bb.genre }) : ('data:image/svg+xml;utf8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 300 450\'%3E%3Crect width=\'300\' height=\'450\' fill=\'%2346282A\'/ %3E%3Ctext x=\'150\' y=\'225\' text-anchor=\'middle\' fill=\'%23FBF1E6\' font-size=\'18\'%3E' + encodeURIComponent(bb.title) + '%3C/text%3E%3C/svg%3E'));
+          const existing = booksData.find(b => (b.mongoId && String(b.mongoId) === String(bb._id)) || (b.title.toLowerCase() === bb.title.toLowerCase() && (b.type === (bb.listingType === 'p2p' ? 'rent' : 'library'))));
+          if (existing) {
+            existing.backendId = bb._id;
+            existing.mongoId = bb._id;
+            if (!existing.ownerRoll && ownerRoll) existing.ownerRoll = ownerRoll;
+            if (!existing.ownerEmail && ownerEmail) existing.ownerEmail = ownerEmail;
+            if (!existing.ownerId && ownerId) existing.ownerId = ownerId;
+            return;
           }
+          nextNumericId++;
+          booksData.unshift({
+            id: nextNumericId,
+            backendId: bb._id,
+            mongoId: bb._id,
+            title: bb.title,
+            author: bb.author,
+            genre: mapLegacyGenre(bb.genre),
+            genreLabel: bb.genre || 'Computer Science',
+            genreTag: bb.genre || 'Computer Science',
+            stdGenre: bb.genre || 'Computer Science',
+            dept: bb.subject || 'Computer Science',
+            type: bb.listingType === 'p2p' ? 'rent' : 'library',
+            price: bb.listingType === 'p2p' ? `₹${bb.rentalPricePerWeek || 50}/wk` : 'Free (Library)',
+            numPrice: bb.rentalPricePerWeek || 0,
+            numericPrice: bb.rentalPricePerWeek || 0,
+            deposit: `₹${bb.deposit || 0}`,
+            ownerId,
+            ownerEmail,
+            ownerRoll,
+            ownerRealName: ownerName,
+            ownerAnonId: ownerAnon,
+            available: bb.availability === 'available',
+            totalCopies: copiesTotal,
+            availableCopies: copiesAvail,
+            isbn: bb.isbn || '',
+            edition: bb.edition || '',
+            publisher: bb.publisher || '',
+            year: bb.year || undefined,
+            description: bb.description || 'University academic textbook.',
+            location: bb.listingType === 'p2p' ? 'Book NEXUS Pickup Center' : 'Main Campus Central Library Desk',
+            condition: bb.conditionLabel || bb.condition || 'Good',
+            demand: 15,
+            cover: coverImg
+          });
         });
         if (typeof renderBookGrid === 'function') renderBookGrid();
+        if (typeof renderMyRentals === 'function') renderMyRentals();
+        if (typeof renderLibrarianStockTable === 'function') renderLibrarianStockTable();
         if (typeof renderHomeStats === 'function') renderHomeStats();
         if (typeof renderHomeHero === 'function') renderHomeHero();
         if (typeof renderHomeShelf === 'function') renderHomeShelf();
@@ -251,12 +306,144 @@
     }
   }
 
+  async function persistUploadedBook(bookObj, isP2P) {
+    const token = localStorage.getItem('booknexus_token') || authToken || '';
+    if (!token || !bookObj) return null;
+    try {
+      const endpoint = isP2P ? `${API_BASE}/books/p2p` : `${API_BASE}/books`;
+      const payload = {
+        title: bookObj.title,
+        author: bookObj.author,
+        genre: bookObj.stdGenre || bookObj.genreLabel || 'Academic & Textbooks',
+        subject: bookObj.dept || 'Computer Science',
+        description: bookObj.description || '',
+        coverUrl: bookObj.cover || '',
+        condition: bookObj.condition || 'good',
+        isbn: bookObj.isbn || '',
+        totalCopies: bookObj.totalCopies || 1,
+        edition: bookObj.edition || '',
+        publisher: bookObj.publisher || '',
+        ...(bookObj.year ? { year: bookObj.year } : {}),
+        ...(isP2P ? {
+          listingType: 'p2p',
+          rentalPricePerWeek: bookObj.numPrice || 50,
+          deposit: parseInt(String(bookObj.deposit || '0').replace(/\D/g, ''), 10) || 0,
+          ownerRoll: bookObj.ownerRoll || '',
+          ownerAnonId: bookObj.ownerAnonId || 'Campus Lender'
+        } : {})
+      };
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + token
+        },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json && json.success && json.data && json.data._id) {
+        bookObj.backendId = json.data._id;
+        bookObj.mongoId = json.data._id;
+        if (json.data.ownerRoll) bookObj.ownerRoll = json.data.ownerRoll;
+        if (json.data.owner && json.data.owner._id) bookObj.ownerId = String(json.data.owner._id);
+        return json.data;
+      } else if (json && json.message) {
+        console.warn('Book DB persistence warning:', json.message);
+      }
+    } catch (err) {
+      console.warn('Book DB persistence error:', err.message);
+    }
+    return null;
+  }
+
+  window.__persistP2PBook = (bookObj) => persistUploadedBook(bookObj, true);
+  window.__persistLibraryBook = (bookObj) => persistUploadedBook(bookObj, false);
+
+  const QUIZ_QUESTIONS = [
+    {
+      q: "What pulls you into a book?",
+      opts: [
+        ["a", "A story to get lost in (Fiction & Literature)"],
+        ["b", "Something real that happened (Non-fiction & History)"],
+        ["c", "How things work (Science & Engineering)"],
+        ["d", "Ideas that change how I think (Philosophy)"],
+        ["e", "Ways to improve my life (Self-help)"],
+        ["f", "Clear explanations for my course (Academic/Textbook)"]
+      ]
+    },
+    {
+      q: "It's midnight and the library is yours. Where do you wander?",
+      opts: [
+        ["a", "Fantasy, novels and classics"],
+        ["b", "Old maps and dusty archives"],
+        ["c", "Circuit boards and lab manuals"],
+        ["d", "A quiet corner with big questions"],
+        ["e", "A study desk piled with notes"],
+        ["f", "The self-growth shelf"]
+      ]
+    },
+    {
+      q: "Which subjects do you enjoy most?",
+      opts: [
+        ["a", "Numbers and logic (Mathematics & CS)"],
+        ["b", "Machines and building things (Engineering)"],
+        ["c", "The past and its people (History)"],
+        ["d", "Life and the universe (Science)"],
+        ["e", "Language and storytelling (Literature)"],
+        ["f", "The mind and habits (Self-help)"]
+      ]
+    },
+    {
+      q: "Who would you invite to dinner?",
+      opts: [
+        ["a", "A scientist who just made a discovery"],
+        ["b", "A historian with wild stories"],
+        ["c", "A philosopher who loves to argue"],
+        ["d", "A founder who built something big"],
+        ["e", "An inventor with a toolbox"],
+        ["f", "A novelist with a plot twist"]
+      ]
+    },
+    {
+      q: "A free rainy afternoon. What are you doing?",
+      opts: [
+        ["a", "Curled up with a gripping novel"],
+        ["b", "Watching a documentary, then researching it"],
+        ["c", "Solving puzzles or writing code"],
+        ["d", "Journaling and planning goals"],
+        ["e", "Taking something apart to see how it works"],
+        ["f", "Reading someone's inspiring life story"]
+      ]
+    },
+    {
+      q: "What do you usually read for?",
+      opts: [
+        ["a", "Exams and coursework"],
+        ["b", "Skills for my career"],
+        ["c", "Personal growth & reflection"],
+        ["d", "Escape and relaxation"],
+        ["e", "Pure curiosity about the world"]
+      ]
+    }
+  ];
+
   function hookAuth() {
     // Authentication uses live backend API endpoints; do not seed local demo credentials or password hashes.
     const origOpenModal = window.openModal;
     window.openModal = function (id) {
       const res = origOpenModal ? origOpenModal.apply(this, arguments) : undefined;
+      const modalEl = id ? document.getElementById(id) : null;
+      if (modalEl) {
+        modalEl.classList.remove('hidden', 'mg-open');
+        if (modalEl.style.display === 'none') modalEl.style.display = '';
+        modalEl.style.opacity = '';
+        modalEl.style.transition = '';
+      }
       if (id === 'authModal' && !window.__openingCreateAccount) {
+        window.__openSelfSignup = false;
+        if (typeof window.nxaView === 'function') {
+          try { window.nxaView('ch'); } catch (e) {}
+        }
         setTimeout(() => {
           if (!window.__openingCreateAccount && typeof window.nxaView === 'function') {
             window.nxaView('ch');
@@ -319,6 +506,32 @@
     // Google Cloud OAuth 2.0 & Identity Services Integration
     let googleClientId = "678657142900-oibcoi8ind88u1l11e6mgk5cic8qqasm.apps.googleusercontent.com";
     let tokenClient = null;
+    let gsiReady = false;
+
+    function clearGoogleError() {
+      const el = document.getElementById('nxlGoogleE');
+      if (el) { el.textContent = ''; el.hidden = true; }
+      const banner = document.getElementById('nxaBanner');
+      if (banner && banner.dataset.googleErr === '1') {
+        banner.textContent = '';
+        banner.hidden = true;
+        delete banner.dataset.googleErr;
+      }
+    }
+
+    function googleError(msg) {
+      const text = String(msg || 'Google sign-in failed.');
+      const el = document.getElementById('nxlGoogleE');
+      if (el) { el.textContent = text; el.hidden = false; }
+      const banner = document.getElementById('nxaBanner');
+      if (banner) {
+        banner.className = 'nxa-banner bad';
+        banner.textContent = text;
+        banner.hidden = false;
+        banner.dataset.googleErr = '1';
+      }
+      if (typeof showToast === 'function') showToast(text, 'error');
+    }
 
     // Google rejects the request before the account chooser when the page origin
     // is not an Authorized JavaScript origin on the OAuth client, so name the
@@ -389,26 +602,10 @@
                 }
               },
               error_callback: (err) => {
-                console.warn('Google token error:', err);
-                googleError('Google sign-in error: ' + (err.message || err.type || 'Popup blocked or canceled'));
-              }
-            });
-          }
-
-          if (window.google.accounts.oauth2) {
-            tokenClient = window.google.accounts.oauth2.initTokenClient({
-              client_id: googleClientId,
-              scope: 'email profile openid',
-              callback: async (tokenResponse) => {
-                if (tokenResponse && tokenResponse.access_token) {
-                  await sendGoogleTokenToBackend({ accessToken: tokenResponse.access_token });
-                }
-              },
-              error_callback: (err) => {
                 const type = (err && err.type) || '';
                 if (type === 'popup_closed') return;
-                if (typeof showToast === 'function') showToast(googleBlockedMessage(type), 'error');
-                console.warn('Google sign-in error:', type, 'page origin:', window.location.origin);
+                console.warn('Google sign-in error:', type || err, 'page origin:', window.location.origin);
+                googleError(googleBlockedMessage(type));
               },
             });
           }
@@ -439,74 +636,6 @@
 
     // In-memory state for Google-authenticated onboarding
     window.__googleOnboardingData = null;
-
-    const QUIZ_QUESTIONS = [
-      {
-        q: "What pulls you into a book?",
-        opts: [
-          ["a", "A story to get lost in (Fiction & Literature)"],
-          ["b", "Something real that happened (Non-fiction & History)"],
-          ["c", "How things work (Science & Engineering)"],
-          ["d", "Ideas that change how I think (Philosophy)"],
-          ["e", "Ways to improve my life (Self-help)"],
-          ["f", "Clear explanations for my course (Academic/Textbook)"]
-        ]
-      },
-      {
-        q: "It's midnight and the library is yours. Where do you wander?",
-        opts: [
-          ["a", "Fantasy, novels and classics"],
-          ["b", "Old maps and dusty archives"],
-          ["c", "Circuit boards and lab manuals"],
-          ["d", "A quiet corner with big questions"],
-          ["e", "A study desk piled with notes"],
-          ["f", "The self-growth shelf"]
-        ]
-      },
-      {
-        q: "Which subjects do you enjoy most?",
-        opts: [
-          ["a", "Numbers and logic (Mathematics & CS)"],
-          ["b", "Machines and building things (Engineering)"],
-          ["c", "The past and its people (History)"],
-          ["d", "Life and the universe (Science)"],
-          ["e", "Language and storytelling (Literature)"],
-          ["f", "The mind and habits (Self-help)"]
-        ]
-      },
-      {
-        q: "Who would you invite to dinner?",
-        opts: [
-          ["a", "A scientist who just made a discovery"],
-          ["b", "A historian with wild stories"],
-          ["c", "A philosopher who loves to argue"],
-          ["d", "A founder who built something big"],
-          ["e", "An inventor with a toolbox"],
-          ["f", "A novelist with a plot twist"]
-        ]
-      },
-      {
-        q: "A free rainy afternoon. What are you doing?",
-        opts: [
-          ["a", "Curled up with a gripping novel"],
-          ["b", "Watching a documentary, then researching it"],
-          ["c", "Solving puzzles or writing code"],
-          ["d", "Journaling and planning goals"],
-          ["e", "Taking something apart to see how it works"],
-          ["f", "Reading someone's inspiring life story"]
-        ]
-      },
-      {
-        q: "What do you usually read for?",
-        opts: [
-          ["a", "Exams and coursework"],
-          ["b", "Skills for my career"],
-          ["c", "Personal growth & reflection"],
-          ["d", "Escape and relaxation"],
-          ["e", "Pure curiosity about the world"]
-        ]
-      }
-    ];
 
     window.__googleQuizAnswers = {
       0: ["c"],
@@ -691,10 +820,23 @@
         if (s2) s2.hidden = true;
         if (bk) bk.hidden = true;
         if (p2) p2.className = '';
-        if (stepLbl) stepLbl.textContent = 'Step 1 of 2 · Student Details';
-        if (h3) h3.textContent = 'Student Registration';
-        if (sub) sub.textContent = 'Enter your student details and create a password for BookNexus.';
-        if (btn) btn.textContent = 'Continue';
+        const regEmailWrap = document.getElementById('nxlRegEmailWrap');
+        const nwChip = document.getElementById('nxlNwChip');
+        const dobWrap = document.getElementById('nxlDobWrap');
+        if (window.__openSelfSignup) {
+          if (regEmailWrap) regEmailWrap.hidden = false;
+          if (nwChip) nwChip.hidden = true;
+          if (dobWrap) dobWrap.hidden = true;
+          if (stepLbl) stepLbl.textContent = 'Step 1 of 2 · Your Details';
+          if (h3) h3.textContent = 'Register Account';
+          if (sub) sub.textContent = 'Create a new student account, then complete a quick reading quiz.';
+          if (btn) btn.textContent = 'Continue';
+        } else {
+          if (stepLbl) stepLbl.textContent = 'Step 1 of 2 · Student Details';
+          if (h3) h3.textContent = 'Student Registration';
+          if (sub) sub.textContent = 'Enter your student details and create a password for BookNexus.';
+          if (btn) btn.textContent = 'Continue';
+        }
       } else if (n === 2) {
         if (s1) s1.hidden = true;
         if (s2) s2.hidden = false;
@@ -702,17 +844,26 @@
         if (p2) p2.className = 'on';
         if (stepLbl) stepLbl.textContent = 'Step 2 of 2 · About you & Quiz';
         if (h3) h3.textContent = 'About You & Reading Quiz';
-        if (sub) sub.textContent = 'Tell us what to call you, a short bio, and answer the reading-interest quiz.';
-        if (btn) btn.textContent = 'Submit / Continue';
+        if (sub) sub.textContent = 'Tell us what to call you, a short bio, and answer the reading-interest quiz to personalize your recommendations.';
+        if (btn) btn.textContent = window.__openSelfSignup ? 'Create Account & Get Recommendations' : 'Submit / Continue';
         renderReadingQuizOnPage3();
       }
     };
 
     const origNxlBack = window.nxlBack;
     window.nxlBack = function () {
+      window.__openSelfSignup = false;
       clearOnboardingState();
       const nxa = document.getElementById('nxa');
-      if (nxa) nxa.classList.remove('nx-roles');
+      if (nxa) nxa.classList.add('nx-roles');
+      const regEmailWrap = document.getElementById('nxlRegEmailWrap');
+      if (regEmailWrap) regEmailWrap.hidden = true;
+      const nwChip = document.getElementById('nxlNwChip');
+      if (nwChip) nwChip.hidden = false;
+      const dobWrap = document.getElementById('nxlDobWrap');
+      if (dobWrap) dobWrap.hidden = false;
+      const usnLbl = document.getElementById('nxlUsnLbl');
+      if (usnLbl) usnLbl.textContent = 'USN';
       if (typeof origNxlBack === 'function') {
         try { origNxlBack.apply(this, arguments); } catch (e) {}
       }
@@ -1012,7 +1163,7 @@
       const authModal = document.getElementById('authModal');
       if (authModal) {
         authModal.classList.add('hidden');
-        authModal.style.display = 'none';
+        authModal.style.display = '';
       }
 
       // Update profile & auth buttons
@@ -1027,6 +1178,8 @@
       }
 
       // Refresh original animated homepage displays
+      if (typeof window.__syncUserPrefsToUi === 'function') { try { window.__syncUserPrefsToUi(u); } catch (e) { } }
+      if (typeof window.__maybePromptNewUserQuiz === 'function') { try { window.__maybePromptNewUserQuiz(u); } catch (e) { } }
       if (typeof gxRender === 'function') { try { gxRender(); } catch (e) { } }
       if (typeof renderHomeShelf === 'function') { try { renderHomeShelf(); } catch (e) { } }
       if (typeof renderHomeStats === 'function') { try { renderHomeStats(); } catch (e) { } }
@@ -1049,7 +1202,21 @@
       localStorage.setItem('currentUser', JSON.stringify(u));
       localStorage.setItem('booknexus_user', JSON.stringify(u));
       const role = (u.role === 'admin') ? 'admin' : 'librarian';
-      const staffId = u.staffId || u.id || u._id || ('STF-' + (u.email || '').split('@')[0].toUpperCase());
+      const staffId = u.staffId || u.adminId || u.librarianId || u.id || u._id || ('STF-' + (u.email || '').split('@')[0].toUpperCase());
+
+      currentUser = {
+        name: u.name || (role === 'admin' ? 'System Admin' : 'Librarian'),
+        rollNo: staffId,
+        email: u.email || '',
+        dept: role === 'admin' ? 'Administration' : 'Central Library',
+        year: '',
+        phone: u.mobile || '',
+        anonId: u.preferredName || (u.name ? u.name.split(' ')[0] : (role === 'admin' ? 'Admin' : 'Librarian')),
+        _id: u._id || u.id || '',
+        role
+      };
+      window.currentUser = currentUser;
+      window.bnSessionUser = u;
 
       document.body.classList.remove('nx-guest');
       if (typeof enterStaff === 'function') {
@@ -1165,6 +1332,8 @@
       }, 350);
 
       // Refresh original animated homepage displays
+      if (typeof window.__syncUserPrefsToUi === 'function') { try { window.__syncUserPrefsToUi(u); } catch (e) { } }
+      if (typeof window.__maybePromptNewUserQuiz === 'function') { try { window.__maybePromptNewUserQuiz(u); } catch (e) { } }
       if (typeof gxRender === 'function') { try { gxRender(); } catch (e) { } }
       if (typeof renderHomeShelf === 'function') { try { renderHomeShelf(); } catch (e) { } }
       if (typeof renderHomeStats === 'function') { try { renderHomeStats(); } catch (e) { } }
@@ -1187,7 +1356,21 @@
       localStorage.setItem('currentUser', JSON.stringify(u));
       localStorage.setItem('booknexus_user', JSON.stringify(u));
       const role = (u.role === 'admin') ? 'admin' : 'librarian';
-      const staffId = u.staffId || u.id || u._id || ('STF-' + (u.email || '').split('@')[0].toUpperCase());
+      const staffId = u.staffId || u.adminId || u.librarianId || u.id || u._id || ('STF-' + (u.email || '').split('@')[0].toUpperCase());
+
+      currentUser = {
+        name: u.name || (role === 'admin' ? 'System Admin' : 'Librarian'),
+        rollNo: staffId,
+        email: u.email || '',
+        dept: role === 'admin' ? 'Administration' : 'Central Library',
+        year: '',
+        phone: u.mobile || '',
+        anonId: u.preferredName || (u.name ? u.name.split(' ')[0] : (role === 'admin' ? 'Admin' : 'Librarian')),
+        _id: u._id || u.id || '',
+        role
+      };
+      window.currentUser = currentUser;
+      window.bnSessionUser = u;
 
       document.body.classList.remove('nx-guest');
       if (typeof enterStaff === 'function') {
@@ -1349,6 +1532,128 @@
       const s1 = document.getElementById('nxlS1');
       const s2 = document.getElementById('nxlS2');
       const isStep1 = s1 && !s1.hidden;
+
+      // ========================================================
+      // OPEN SELF-REGISTRATION FLOW (via Register button -> Step 1 Details -> Step 2 Quiz)
+      // ========================================================
+      if (window.__openSelfSignup && !isGoogle) {
+        if (isStep1) {
+          const regEmailEl = document.getElementById('nxlRegEmail');
+          const nameEl = document.getElementById('nxlName');
+          const usnEl = document.getElementById('nxlUsn');
+          const pwEl = document.getElementById('nxlNp');
+          const pw2El = document.getElementById('nxlNp2');
+
+          const regEmail = regEmailEl ? regEmailEl.value.trim().toLowerCase() : '';
+          const name = nameEl ? nameEl.value.trim().replace(/\s+/g, ' ') : '';
+          const rawUsn = usnEl ? usnEl.value.replace(/\s+/g, '').toUpperCase() : '';
+          if (usnEl) usnEl.value = rawUsn;
+          const pw = pwEl ? pwEl.value : '';
+          const pw2 = pw2El ? pw2El.value : '';
+
+          let ok = true;
+          if (!regEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail)) {
+            ok = kit.fieldErr('nxlRegEmail', 'Enter a valid email address.') && false;
+          }
+          if (!name || name.length < 2) {
+            ok = kit.fieldErr('nxlName', 'Enter your full name (at least 2 characters).') && false;
+          }
+          if (rawUsn && !/^[A-Z0-9_-]{3,20}$/.test(rawUsn)) {
+            ok = kit.fieldErr('nxlUsn', 'USN must contain letters, numbers, or hyphens (3-20 characters).') && false;
+          }
+          if (!pw || pw.length < 6) {
+            ok = kit.fieldErr('nxlNp', 'Create a password (at least 6 characters).') && false;
+          }
+          if (!pw2) {
+            ok = kit.fieldErr('nxlNp2', 'Confirm your password.') && false;
+          } else if (pw && pw !== pw2) {
+            ok = kit.fieldErr('nxlNp2', 'Passwords do not match.') && false;
+          }
+          if (!ok) return;
+
+          window.__selfSignupStep1 = { email: regEmail, name, usn: rawUsn, password: pw };
+          window.nxlStep(2);
+          const nickEl = document.getElementById('nxlNick');
+          if (nickEl && !nickEl.value.trim()) {
+            nickEl.value = name.split(' ')[0] || '';
+          }
+          const modalBody = form.closest('.overflow-y-auto') || form;
+          if (modalBody && modalBody.scrollTo) modalBody.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+
+        // Step 2: About You + 6-Question Literary Discovery Quiz -> /api/auth/student/signup
+        const s1Data = window.__selfSignupStep1 || {};
+        const nickEl = document.getElementById('nxlNick');
+        const bioEl = document.getElementById('nxlBio');
+        const nick = nickEl ? nickEl.value.trim() : '';
+        const bio = bioEl ? bioEl.value.trim() : '';
+        if (!nick || nick.length < 1) {
+          return kit.fieldErr('nxlNick', 'Please tell us what we should call you.');
+        }
+
+        const defaultQuizAnswers = { 0: ["a"], 1: ["a"], 2: ["a"], 3: ["a"], 4: ["a"], 5: ["a"] };
+        const quizAnswers = (window.__googleQuizAnswers && Object.keys(window.__googleQuizAnswers).length >= 6)
+          ? window.__googleQuizAnswers
+          : defaultQuizAnswers;
+
+        const btn = document.getElementById('nxlNwBtn');
+        const origText = btn ? btn.textContent : 'Create Account & Get Recommendations';
+        if (btn) { btn.disabled = true; btn.textContent = 'Personalizing & creating account…'; }
+
+        try {
+          const apiBase = window.API_BASE || API_BASE;
+          const signupParams = {
+            name: s1Data.name || (document.getElementById('nxlName')?.value || '').trim(),
+            email: s1Data.email || (document.getElementById('nxlRegEmail')?.value || '').trim().toLowerCase(),
+            password: s1Data.password || (document.getElementById('nxlNp')?.value || ''),
+            usn: s1Data.usn || (document.getElementById('nxlUsn')?.value || '').trim().toUpperCase() || undefined,
+            preferredName: nick,
+            bio,
+            quizAnswers
+          };
+          const payload = (window.AuthRequests && typeof window.AuthRequests.buildStudentSignupPayload === 'function')
+            ? window.AuthRequests.buildStudentSignupPayload(signupParams)
+            : signupParams;
+
+          const res = await fetch(`${apiBase}/auth/student/signup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success || !data.data) {
+            const msg = (data && data.message) || 'Could not create account. Please try again.';
+            if (data && data.field === 'email') { window.nxlStep(1); kit.fieldErr('nxlRegEmail', msg); }
+            else if (data && data.field === 'usn') { window.nxlStep(1); kit.fieldErr('nxlUsn', msg); }
+            else if (data && data.field === 'name') { window.nxlStep(1); kit.fieldErr('nxlName', msg); }
+            else if (data && data.field === 'password') { window.nxlStep(1); kit.fieldErr('nxlNp', msg); }
+            else kit.banner(msg, 'bad');
+            return;
+          }
+
+          window.__openSelfSignup = false;
+          window.__selfSignupStep1 = null;
+          clearOnboardingState();
+          const user = data.data;
+          authToken = user.token || '';
+          localStorage.setItem('booknexus_token', authToken);
+          localStorage.setItem('bookhive_token', authToken);
+          localStorage.setItem('currentUser', JSON.stringify(user));
+          localStorage.setItem('booknexus_user', JSON.stringify(user));
+          window.currentUser = user;
+          window.bnSessionUser = user;
+          window.currentRole = 'student';
+          enterSignedInStudent(user, `Account created! Your personalized book recommendations are ready.`);
+          if (typeof window.fetchLiveRentalsAndSync === 'function') window.fetchLiveRentalsAndSync();
+          if (typeof window.fetchLiveTransactions === 'function') window.fetchLiveTransactions();
+        } catch (err) {
+          kit.banner('Could not reach BookNexus server. Please try again.', 'bad');
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = origText; }
+        }
+        return;
+      }
 
       // ========================================================
       // PAGE 2 – Student Details Validation & Advance to PAGE 3
@@ -1697,6 +2002,7 @@
         document.body.classList.remove('nx-guest');
 
         clearOnboardingState();
+        if (typeof window.__syncUserPrefsToUi === 'function') { try { window.__syncUserPrefsToUi(user); } catch (e) { } }
 
         if (typeof setUserRole === 'function') setUserRole('student');
         if (typeof switchNav === 'function') switchNav('home');
@@ -1762,6 +2068,10 @@
         return;
       }
 
+      if (!tokenClient && typeof initGoogleAuth === 'function') {
+        await initGoogleAuth();
+      }
+
       // 1. Primary path: trigger Google OAuth account chooser popup directly
       if (tokenClient) {
         try {
@@ -1800,6 +2110,100 @@
     }
     window.openGoogleSignIn = openGoogleSignIn;
     window.startGoogleOAuth = openGoogleSignIn;
+
+    window.openDirectRegistration = function () {
+      window.__openSelfSignup = true;
+      window.__googleOnboardingData = null;
+      window.__emailRegistrationData = null;
+      const preEmail = (document.getElementById('nxlEm')?.value || '').trim().toLowerCase();
+
+      const nxa = document.getElementById('nxa');
+      if (nxa) nxa.classList.add('nx-roles');
+      document.querySelectorAll('#nxa .nxa-seg button').forEach(b => {
+        b.setAttribute('aria-pressed', b.dataset.r === 'student' ? 'true' : 'false');
+      });
+      const nxaUser = document.getElementById('nxaUser');
+      if (nxaUser) { nxaUser.hidden = false; nxaUser.style.display = 'block'; }
+      const nxaStaff = document.getElementById('nxaStaff');
+      if (nxaStaff) nxaStaff.hidden = true;
+      const nxaRp = document.getElementById('nxaRp');
+      if (nxaRp) nxaRp.hidden = true;
+      const banner = document.getElementById('nxaBanner');
+      if (banner) { banner.hidden = true; banner.textContent = ''; }
+
+      ['nxaVCh', 'nxaVPh', 'nxaVIn', 'nxaVUp', 'nxaVFp', 'nxaVPw'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.hidden = true; el.style.display = 'none'; }
+      });
+
+      const nForm = document.getElementById('nxaVNew');
+      if (nForm) { nForm.hidden = false; nForm.style.display = 'block'; }
+      const nwChip = document.getElementById('nxlNwChip');
+      if (nwChip) nwChip.hidden = true;
+      const regEmailWrap = document.getElementById('nxlRegEmailWrap');
+      if (regEmailWrap) regEmailWrap.hidden = false;
+      const regEmail = document.getElementById('nxlRegEmail');
+      if (regEmail) regEmail.value = preEmail;
+      const dobWrap = document.getElementById('nxlDobWrap');
+      if (dobWrap) dobWrap.hidden = true;
+      const usnLbl = document.getElementById('nxlUsnLbl');
+      if (usnLbl) usnLbl.textContent = 'USN / Student ID (optional)';
+      const regNote = document.getElementById('nxlRegNote');
+      if (regNote) regNote.innerHTML = '<span class="material-symbols-outlined">person_add</span><span>New to BookNexus? Create your account below to log in immediately.</span>';
+
+      window.__selfSignupStep1 = null;
+      const s1 = document.getElementById('nxlS1');
+      if (s1) s1.hidden = false;
+      const s2 = document.getElementById('nxlS2');
+      if (s2) s2.hidden = true;
+      const bk = document.getElementById('nxlBk');
+      if (bk) bk.hidden = true;
+      const p2 = document.getElementById('nxlP2');
+      if (p2) p2.className = '';
+      const stepLbl = document.getElementById('nxlStepLbl');
+      if (stepLbl) stepLbl.textContent = 'Step 1 of 2 · Your Details';
+      const prog = document.querySelector('#nxaVNew .nxs-prog');
+      if (prog) prog.style.display = '';
+
+      ['nxlName', 'nxlUsn', 'nxlDob', 'nxlNp', 'nxlNp2'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      const nwBtn = document.getElementById('nxlNwBtn');
+      if (nwBtn) { nwBtn.disabled = false; nwBtn.textContent = 'Continue'; }
+      const h3 = document.querySelector('#authModal h3');
+      if (h3) h3.textContent = 'Register Account';
+      const sub = document.getElementById('nxaSub');
+      if (sub) sub.textContent = 'Create a new student account, then complete a quick reading quiz.';
+      if (typeof window.nxAuthKit === 'object' && window.nxAuthKit.mountRules) {
+        window.nxAuthKit.mountRules('nxlNp', 'nxlNpX');
+      }
+      setTimeout(() => {
+        if (regEmail && !preEmail) regEmail.focus();
+        else document.getElementById('nxlName')?.focus();
+      }, 40);
+    };
+
+    window.openUsnLoginView = function () {
+      window.__openSelfSignup = false;
+      const nxaUser = document.getElementById('nxaUser');
+      if (nxaUser) { nxaUser.hidden = false; nxaUser.style.display = 'block'; }
+      const nxaStaff = document.getElementById('nxaStaff');
+      if (nxaStaff) nxaStaff.hidden = true;
+      ['nxaVCh', 'nxaVPh', 'nxaVNew', 'nxaVUp', 'nxaVFp', 'nxaVPw'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.hidden = true; el.style.display = 'none'; }
+      });
+      const vIn = document.getElementById('nxaVIn');
+      if (vIn) { vIn.hidden = false; vIn.style.display = 'block'; }
+      const inEm = document.getElementById('nxlInEm');
+      if (inEm) inEm.textContent = 'Sign in with USN';
+      const h3 = document.querySelector('#authModal h3');
+      if (h3) h3.textContent = 'Student Sign In';
+      const sub = document.getElementById('nxaSub');
+      if (sub) sub.textContent = 'Enter your USN and password to log in.';
+      setTimeout(() => document.getElementById('siUsn')?.focus(), 40);
+    };
 
     window.nxlSocial = function (kind) {
       if (kind === 'google') {
@@ -1840,7 +2244,18 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
 
       function openStep1Registration(sData) {
+        window.__openSelfSignup = false;
         window.__currentAuthEmail = raw;
+        const regEmailWrap = document.getElementById('nxlRegEmailWrap');
+        if (regEmailWrap) regEmailWrap.hidden = true;
+        const nwChipBox = document.getElementById('nxlNwChip');
+        if (nwChipBox) nwChipBox.hidden = false;
+        const dobWrap = document.getElementById('nxlDobWrap');
+        if (dobWrap) dobWrap.hidden = false;
+        const usnLbl = document.getElementById('nxlUsnLbl');
+        if (usnLbl) usnLbl.textContent = 'USN';
+        const prog = document.querySelector('#nxaVNew .nxs-prog');
+        if (prog) prog.style.display = '';
         const nxa = document.getElementById('nxa');
         if (nxa) nxa.classList.add('nx-roles');
         document.querySelectorAll('#nxa .nxa-seg button').forEach(b => {
@@ -2568,6 +2983,8 @@
           if (typeof closeModal === 'function') closeModal('authModal');
           if (typeof origFinishStudent === 'function') origFinishStudent(studentData);
           if (typeof window.nxSessionSet === 'function') window.nxSessionSet('student', studentData.usn || studentData._id, studentData.name, studentData.email);
+          if (typeof window.__syncUserPrefsToUi === 'function') { try { window.__syncUserPrefsToUi(studentData); } catch (err) { } }
+          if (typeof window.__maybePromptNewUserQuiz === 'function') { try { window.__maybePromptNewUserQuiz(studentData); } catch (err) { } }
           if (typeof showToast === 'function') showToast(`Welcome back, ${studentData.name || studentData.usn}!`, 'success');
           if (typeof updateNavProfile === 'function') updateNavProfile();
           if (typeof switchNav === 'function') switchNav('dashboard');
@@ -2757,6 +3174,8 @@
           if (typeof closeModal === 'function') closeModal('authModal');
           if (typeof origFinishStudent === 'function') origFinishStudent(studentData);
           if (typeof window.nxSessionSet === 'function') window.nxSessionSet('student', studentData.usn || studentData._id, studentData.name, studentData.email);
+          if (typeof window.__syncUserPrefsToUi === 'function') { try { window.__syncUserPrefsToUi(studentData); } catch (err) { } }
+          if (typeof window.__maybePromptNewUserQuiz === 'function') { try { window.__maybePromptNewUserQuiz(studentData); } catch (err) { } }
           if (typeof showToast === 'function') showToast(`Account created! Welcome to BookNexus, ${studentData.name}!`, 'success');
           if (typeof updateNavProfile === 'function') updateNavProfile();
           if (typeof switchNav === 'function') switchNav('dashboard');
@@ -2863,6 +3282,8 @@
           if (typeof closeModal === 'function') closeModal('authModal');
           if (typeof origFinishStudent === 'function') origFinishStudent(studentData);
           if (typeof window.nxSessionSet === 'function') window.nxSessionSet('student', studentData.usn || studentData._id, studentData.name, studentData.email);
+          if (typeof window.__syncUserPrefsToUi === 'function') { try { window.__syncUserPrefsToUi(studentData); } catch (err) { } }
+          if (typeof window.__maybePromptNewUserQuiz === 'function') { try { window.__maybePromptNewUserQuiz(studentData); } catch (err) { } }
           if (typeof showToast === 'function') showToast(`Onboarding complete! Welcome, ${studentData.name}!`, 'success');
           if (typeof updateNavProfile === 'function') updateNavProfile();
           if (typeof switchNav === 'function') switchNav('dashboard');
@@ -2890,12 +3311,8 @@
 
     window.nxaRole = function (r) {
       const role = r || 'student';
-      if (role !== 'student' && !window.__currentAuthEmail) {
-        if (typeof window.nxaView === 'function') window.nxaView('ch');
-        return;
-      }
       const nxa = document.getElementById('nxa');
-      if (nxa && window.__currentAuthEmail) nxa.classList.add('nx-roles');
+      if (nxa) nxa.classList.add('nx-roles');
       window.nxaR = role;
       document.querySelectorAll('#nxa .nxa-seg button').forEach(b => {
         b.setAttribute('aria-pressed', b.dataset.r === role ? 'true' : 'false');
@@ -2921,12 +3338,30 @@
             nwForm.hidden = false; nwForm.style.display = 'block';
             if (pwForm) { pwForm.hidden = true; pwForm.style.display = 'none'; }
           }
+        } else {
+          const chForm = document.getElementById('nxaVCh');
+          ['nxaVPh', 'nxaVIn', 'nxaVUp', 'nxaVFp', 'nxaVPw', 'nxaVNew'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) { el.hidden = true; el.style.display = 'none'; }
+          });
+          if (chForm) { chForm.hidden = false; chForm.style.display = 'block'; }
+          const h3 = document.querySelector('#authModal h3');
+          if (h3) h3.textContent = 'Log in or sign up';
+          const sub = document.getElementById('nxaSub');
+          if (sub) sub.textContent = 'Sign in to your account or click Register if you are new.';
         }
         return;
       }
       if (nxaUser) { nxaUser.hidden = true; nxaUser.style.display = 'none'; }
       if (nxaStaff) { nxaStaff.hidden = false; nxaStaff.style.display = 'block'; }
-      if (nxaRp) nxaRp.hidden = false;
+      if (nxaRp) nxaRp.hidden = !window.__currentAuthEmail;
+      const stEmailWrap = document.getElementById('stEmailWrap');
+      const stEmailEl = document.getElementById('stEmail');
+      if (stEmailWrap) stEmailWrap.hidden = Boolean(window.__currentAuthEmail);
+      if (stEmailEl) {
+        stEmailEl.value = window.__currentAuthEmail || '';
+        stEmailEl.placeholder = role === 'admin' ? 'e.g. admin@booknexus.com' : 'e.g. librarian@college.edu';
+      }
       const stV1 = document.getElementById('nxaVSt');
       const stV2 = document.getElementById('nxaVSt2');
       const stFp = document.getElementById('stFp');
@@ -2937,31 +3372,42 @@
       const h3 = document.querySelector('#authModal h3');
       if (h3) h3.textContent = roleTitle + ' Sign In';
       const sub = document.getElementById('nxaSub');
-      if (sub) sub.textContent = role === 'librarian' ? 'Open the Librarian desk to record borrows, returns and fines.' : 'Open the Admin desk to manage users, rentals and escrow.';
+      if (sub) sub.textContent = role === 'librarian' ? 'Open the Librarian desk to record borrows, returns and fines.' : 'Open the Admin desk to manage all auth, accounts, rentals and escrow.';
       const stGo = document.getElementById('stGo');
       if (stGo) stGo.textContent = 'Sign in as ' + roleTitle;
       const stId = document.getElementById('stId');
-      if (stId) { stId.placeholder = role === 'librarian' ? 'e.g. LIB-001' : 'e.g. ADMIN-001'; stId.focus(); }
+      if (stId) { stId.placeholder = role === 'librarian' ? 'e.g. LIB-001' : 'e.g. ADMIN001'; }
+      if (stEmailEl && !window.__currentAuthEmail) stEmailEl.focus();
+      else if (stId) stId.focus();
     };
 
     // Staff role-login is handled centrally by window.nxaDoSt
     window.nxaDoSt = async function (e) {
       if (e && e.preventDefault) e.preventDefault();
+      const emailInput = document.getElementById('stEmail');
       const idInput = document.getElementById('stId');
       const pwInput = document.getElementById('stPw');
+      const emailErrEl = document.getElementById('stEmailE');
       const errEl = document.getElementById('stIdE');
       const pwErrEl = document.getElementById('stPwE');
       const btn = document.getElementById('stGo');
       const banner = document.getElementById('nxaBanner');
 
+      if (emailErrEl) emailErrEl.hidden = true;
       if (errEl) errEl.hidden = true;
       if (pwErrEl) pwErrEl.hidden = true;
       if (banner) { banner.hidden = true; banner.textContent = ''; }
 
+      const typedEmail = (emailInput ? emailInput.value : '').trim().toLowerCase();
       const rawId = (idInput ? idInput.value : '').trim();
       const pw = pwInput ? pwInput.value : '';
       const role = window.nxaR || 'librarian';
 
+      if (!window.__currentAuthEmail && !typedEmail && !rawId.includes('@')) {
+        if (emailErrEl) { emailErrEl.textContent = 'Enter your staff email address.'; emailErrEl.hidden = false; }
+        if (emailInput) emailInput.focus();
+        return;
+      }
       if (!rawId) {
         if (errEl) { errEl.textContent = 'Enter your staff ID or college email.'; errEl.hidden = false; }
         return;
@@ -2976,7 +3422,7 @@
 
       try {
         const isEmail = rawId.includes('@');
-        const email = isEmail ? rawId.toLowerCase() : (window.__currentAuthEmail || `${rawId.toLowerCase()}@college.edu`);
+        const email = isEmail ? rawId.toLowerCase() : (typedEmail || window.__currentAuthEmail || `${rawId.toLowerCase()}@college.edu`);
         const isAdm = role === 'admin' || rawId.toUpperCase().startsWith('ADM');
         const endpoint = isAdm ? `${API_BASE}/auth/admin/login` : `${API_BASE}/auth/librarian/login`;
         const payload = isAdm
@@ -4438,10 +4884,456 @@
     };
   }
 
+  function hookAdminAuthManagement() {
+    let adminState = { users: [], logs: [], q: '', role: '', status: '', loading: false };
+
+    async function loadAdminAuthData() {
+      const token = getAuthToken();
+      if (!token || window.currentRole !== 'admin') return;
+      adminState.loading = true;
+      renderAdminAuthPanel();
+      try {
+        const params = new URLSearchParams({ limit: '50' });
+        if (adminState.role) params.set('role', adminState.role);
+        if (adminState.status) params.set('status', adminState.status);
+        if (adminState.q.trim()) params.set('q', adminState.q.trim());
+        const [uRes, lRes] = await Promise.all([
+          fetch(`${API_BASE}/admin/users?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` } }),
+          fetch(`${API_BASE}/admin/audit-logs?limit=15`, { headers: { Authorization: `Bearer ${token}` } })
+        ]);
+        const uJson = await uRes.json().catch(() => ({}));
+        const lJson = await lRes.json().catch(() => ({}));
+        if (uRes.ok && uJson.success) adminState.users = uJson.users || [];
+        if (lRes.ok && lJson.success) adminState.logs = lJson.logs || [];
+      } catch (e) {
+        console.warn('Admin auth load notice:', e.message);
+      } finally {
+        adminState.loading = false;
+        renderAdminAuthPanel();
+      }
+    }
+
+    function renderAdminAuthPanel() {
+      const host = document.getElementById('adminPanelAuth');
+      if (!host) return;
+      if (window.currentRole !== 'admin') {
+        host.innerHTML = '<div class="p-6 rounded-2xl bg-red-50 text-red-700 text-xs font-bold">Access denied: only Admin can manage authentication and user accounts.</div>';
+        return;
+      }
+
+      const meId = (window.currentUser && (window.currentUser._id || window.currentUser.id)) || '';
+      const rows = adminState.users.map(u => {
+        const isSelf = meId && String(u._id) === String(meId);
+        const isAdmin = u.role === 'admin';
+        const staffOrUsn = u.adminId || u.librarianId || u.usn || '—';
+        const isSusp = u.accountStatus === 'suspended';
+        return `
+          <tr class="border-t border-brand-rosewood/10 dark:border-brand-darkBorder">
+            <td class="py-3 px-4">
+              <div class="font-bold text-brand-rosewood dark:text-white">${escapeHtml(u.name)}${isSelf ? ' <span class="ml-1 text-[10px] bg-brand-rosewood/10 px-1.5 py-0.5 rounded">YOU</span>' : ''}</div>
+              <div class="text-[11px] text-gray-500">${escapeHtml(u.email)}</div>
+            </td>
+            <td class="py-3 px-4 font-mono text-xs">${escapeHtml(staffOrUsn)}</td>
+            <td class="py-3 px-4"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${isAdmin ? 'bg-purple-100 text-purple-800' : u.role === 'librarian' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}">${escapeHtml(u.role)}</span></td>
+            <td class="py-3 px-4"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${isSusp ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}">${escapeHtml(u.accountStatus || 'active')}</span></td>
+            <td class="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+              ${!isAdmin && !isSelf ? `<button type="button" onclick="window.__admToggleStatus('${escapeHtml(u._id)}','${isSusp ? 'active' : 'suspended'}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-brand-parchment hover:bg-brand-rosewood/10 text-brand-rosewood">${isSusp ? 'Activate' : 'Suspend'}</button>` : ''}
+              ${!isAdmin ? `<button type="button" onclick="window.__admSendReset('${escapeHtml(u._id)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-brand-parchment hover:bg-brand-rosewood/10 text-brand-rosewood">Send Reset</button>` : ''}
+              ${!isSelf && !isAdmin ? `<button type="button" onclick="window.__admDeleteUser('${escapeHtml(u._id)}','${escapeHtml(u.email)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-700">Delete</button>` : ''}
+            </td>
+          </tr>`;
+      }).join('') || `<tr><td colspan="5" class="py-6 text-center text-xs text-gray-500">${adminState.loading ? 'Loading accounts…' : 'No accounts found.'}</td></tr>`;
+
+      const logRows = adminState.logs.map(l => `
+        <div class="flex items-center justify-between text-[11px] py-2 border-b border-brand-rosewood/10 last:border-0">
+          <div><b class="text-brand-rosewood dark:text-white">${escapeHtml(l.action)}</b> · ${escapeHtml((l.target && l.target.email) || (l.changes && l.changes.email) || '—')}</div>
+          <span class="text-gray-400">${l.createdAt ? new Date(l.createdAt).toLocaleString() : ''}</span>
+        </div>`).join('') || '<p class="text-xs text-gray-500">No audit entries yet.</p>';
+
+      host.innerHTML = `
+        <div class="space-y-6">
+          <div class="bg-brand-cream dark:bg-brand-darkCard p-6 rounded-2xl border border-brand-rosewood/15 space-y-4">
+            <div>
+              <h3 class="font-display text-xl font-bold text-brand-rosewood dark:text-white">Admin Auth &amp; Account Control</h3>
+              <p class="text-xs text-gray-500">All account creation, librarian provisioning, suspension, and password resets are controlled exclusively by Admin.</p>
+            </div>
+            <form id="admCreateUserForm" onsubmit="window.__admCreateUser(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-500 mb-1">Role *</label>
+                <select id="admNewRole" onchange="window.__admRoleChanged(this.value)" class="w-full bg-white dark:bg-brand-darkSurface border border-brand-rosewood/20 rounded-xl p-2.5 text-xs font-bold">
+                  <option value="librarian">Librarian</option>
+                  <option value="student">Student / User</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-500 mb-1">Full Name *</label>
+                <input id="admNewName" type="text" required placeholder="e.g. Ananya Rao" class="w-full bg-white dark:bg-brand-darkSurface border border-brand-rosewood/20 rounded-xl p-2.5 text-xs">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-500 mb-1">Email *</label>
+                <input id="admNewEmail" type="email" required placeholder="name@college.edu" class="w-full bg-white dark:bg-brand-darkSurface border border-brand-rosewood/20 rounded-xl p-2.5 text-xs">
+              </div>
+              <div>
+                <label id="admNewIdLbl" class="block text-[11px] font-bold uppercase text-gray-500 mb-1">Librarian ID *</label>
+                <input id="admNewId" type="text" placeholder="e.g. LIB-002" class="w-full bg-white dark:bg-brand-darkSurface border border-brand-rosewood/20 rounded-xl p-2.5 text-xs uppercase font-mono">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-500 mb-1">Password (min 6 chars)</label>
+                <input id="admNewPw" type="password" minlength="6" placeholder="Leave blank to email setup link" class="w-full bg-white dark:bg-brand-darkSurface border border-brand-rosewood/20 rounded-xl p-2.5 text-xs">
+              </div>
+              <div class="flex items-end">
+                <button type="submit" id="admCreateBtn" class="w-full bg-brand-rosewood hover:bg-brand-rosewoodHover text-white text-xs font-bold py-2.5 px-4 rounded-xl shadow">Create Account</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="bg-brand-cream dark:bg-brand-darkCard p-6 rounded-2xl border border-brand-rosewood/15 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h4 class="font-display text-lg font-bold text-brand-rosewood dark:text-white">All Accounts (${adminState.users.length})</h4>
+              <div class="flex flex-wrap gap-2">
+                <input type="text" value="${escapeHtml(adminState.q)}" oninput="window.__admFilter('q', this.value)" placeholder="Search name, email, ID..." class="bg-white dark:bg-brand-darkSurface border border-brand-rosewood/20 rounded-xl px-3 py-1.5 text-xs">
+                <select onchange="window.__admFilter('role', this.value)" class="bg-white dark:bg-brand-darkSurface border border-brand-rosewood/20 rounded-xl px-3 py-1.5 text-xs font-bold">
+                  <option value="" ${!adminState.role ? 'selected' : ''}>All roles</option>
+                  <option value="student" ${adminState.role === 'student' ? 'selected' : ''}>Students</option>
+                  <option value="librarian" ${adminState.role === 'librarian' ? 'selected' : ''}>Librarians</option>
+                  <option value="admin" ${adminState.role === 'admin' ? 'selected' : ''}>Admins</option>
+                </select>
+                <button type="button" onclick="window.__admReload()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-brand-parchment text-brand-rosewood">Refresh</button>
+              </div>
+            </div>
+            <div class="overflow-x-auto rounded-xl border border-brand-rosewood/10 bg-white dark:bg-brand-darkSurface">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-brand-rosewood text-white uppercase font-bold text-[11px]">
+                  <tr><th class="py-2.5 px-4">User</th><th class="py-2.5 px-4">ID / USN</th><th class="py-2.5 px-4">Role</th><th class="py-2.5 px-4">Status</th><th class="py-2.5 px-4 text-right">Actions</th></tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="bg-brand-cream dark:bg-brand-darkCard p-6 rounded-2xl border border-brand-rosewood/15 space-y-2">
+            <h4 class="font-display text-base font-bold text-brand-rosewood dark:text-white">Recent Auth Audit Logs</h4>
+            ${logRows}
+          </div>
+        </div>`;
+    }
+
+    window.__admReload = loadAdminAuthData;
+    window.__admFilter = function (key, val) {
+      adminState[key] = val;
+      loadAdminAuthData();
+    };
+    window.__admRoleChanged = function (role) {
+      const lbl = document.getElementById('admNewIdLbl');
+      const inp = document.getElementById('admNewId');
+      if (!lbl || !inp) return;
+      if (role === 'librarian') { lbl.textContent = 'Librarian ID *'; inp.placeholder = 'e.g. LIB-002'; }
+      else if (role === 'admin') { lbl.textContent = 'Admin ID *'; inp.placeholder = 'e.g. ADMIN002'; }
+      else { lbl.textContent = 'USN (optional)'; inp.placeholder = 'e.g. 4MC23CB099'; }
+    };
+    window.__admCreateUser = async function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (window.currentRole !== 'admin') return showToast('Only Admin can create accounts.', 'error');
+      const role = document.getElementById('admNewRole')?.value || 'librarian';
+      const name = (document.getElementById('admNewName')?.value || '').trim();
+      const email = (document.getElementById('admNewEmail')?.value || '').trim().toLowerCase();
+      const idVal = (document.getElementById('admNewId')?.value || '').trim().toUpperCase();
+      const password = document.getElementById('admNewPw')?.value || '';
+      const btn = document.getElementById('admCreateBtn');
+      const payload = { role, name, email, ...(password ? { password } : {}) };
+      if (role === 'librarian') payload.librarianId = idVal;
+      else if (role === 'admin') payload.adminId = idVal;
+      else if (idVal) payload.usn = idVal;
+
+      if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+      try {
+        const res = await fetch(`${API_BASE}/admin/users`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          showToast(data.message || 'Could not create account.', 'error');
+          return;
+        }
+        showToast(data.message || 'Account created.', 'success');
+        await loadAdminAuthData();
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Create Account'; }
+      }
+    };
+    window.__admToggleStatus = async function (id, status) {
+      if (window.currentRole !== 'admin') return showToast('Only Admin can update user status.', 'error');
+      const res = await fetch(`${API_BASE}/admin/users/${id}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+        body: JSON.stringify({ status })
+      });
+      const data = await res.json().catch(() => ({}));
+      showToast(data.message || (res.ok ? 'Status updated.' : 'Update failed.'), res.ok ? 'success' : 'error');
+      if (res.ok) await loadAdminAuthData();
+    };
+    window.__admSendReset = async function (id) {
+      if (window.currentRole !== 'admin') return showToast('Only Admin can dispatch password resets.', 'error');
+      const res = await fetch(`${API_BASE}/admin/users/${id}/send-reset`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getAuthToken()}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      showToast(data.message || (res.ok ? 'Reset dispatched.' : 'Failed.'), res.ok ? 'success' : 'error');
+    };
+    window.__admDeleteUser = async function (id, email) {
+      if (window.currentRole !== 'admin') return showToast('Only Admin can delete accounts.', 'error');
+      if (!confirm(`Delete account ${email}?`)) return;
+      const res = await fetch(`${API_BASE}/admin/users/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${getAuthToken()}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      showToast(data.message || (res.ok ? 'Deleted.' : 'Delete failed.'), res.ok ? 'success' : 'error');
+      if (res.ok) await loadAdminAuthData();
+    };
+
+    const prevSwitchAdminTab = window.switchAdminTab;
+    if (typeof prevSwitchAdminTab === 'function') {
+      window.switchAdminTab = function (k) {
+        const out = prevSwitchAdminTab.apply(this, arguments);
+        if (k === 'auth' && window.currentRole === 'admin' && getAuthToken()) {
+          setTimeout(loadAdminAuthData, 0);
+        }
+        return out;
+      };
+    }
+  }
+
+  function restoreStoredAuthSession() {
+    try {
+      const tok = localStorage.getItem('booknexus_token');
+      const raw = localStorage.getItem('currentUser');
+      if (!tok || !raw) return;
+      const u = JSON.parse(raw);
+      if (!u || !u.email) return;
+      authToken = tok;
+      if (u.role === 'admin' || u.role === 'librarian') {
+        const role = u.role === 'admin' ? 'admin' : 'librarian';
+        const staffId = u.staffId || u.adminId || u.librarianId || u.id || u._id || ('STF-' + u.email.split('@')[0].toUpperCase());
+        currentUser = {
+          name: u.name || (role === 'admin' ? 'System Admin' : 'Librarian'),
+          rollNo: staffId,
+          email: u.email,
+          dept: role === 'admin' ? 'Administration' : 'Central Library',
+          year: '',
+          phone: u.mobile || '',
+          anonId: u.preferredName || (u.name ? u.name.split(' ')[0] : role),
+          _id: u._id || u.id || '',
+          role
+        };
+        window.currentUser = currentUser;
+        window.bnSessionUser = u;
+        if (typeof window.nxSessionSet === 'function') window.nxSessionSet(role, staffId, u.name, u.email);
+        if (typeof setUserRole === 'function') setUserRole(role);
+      } else {
+        const studentUsn = u.usn || ('USN-' + u.email.split('@')[0].toUpperCase().slice(0, 8));
+        if (!window.NX_COLLEGE) window.NX_COLLEGE = {};
+        if (!window.NX_COLLEGE[studentUsn]) {
+          window.NX_COLLEGE[studentUsn] = {
+            usn: studentUsn,
+            name: u.name || 'Student',
+            email: u.email,
+            dept: u.branch || 'Computer Science',
+            branch: u.branch || 'Computer Science',
+            semester: u.semester || '1',
+            college: u.college || 'Engineering Campus',
+            phone: u.mobile || u.phone || '',
+            dob: u.dob || '',
+            secretId: u.preferredName || (u.name ? u.name.split(' ')[0] : 'Student')
+          };
+        }
+        currentUser = {
+          name: u.name || 'Student',
+          rollNo: studentUsn,
+          email: u.email,
+          dept: u.branch || 'Computer Science',
+          year: u.semester || '',
+          phone: u.mobile || u.phone || '',
+          anonId: u.preferredName || (u.name ? u.name.split(' ')[0] : 'Student'),
+          _id: u._id || u.id || '',
+          role: 'student'
+        };
+        window.currentUser = currentUser;
+        window.bnSessionUser = u;
+        if (typeof window.nxSessionSet === 'function') window.nxSessionSet('student', studentUsn, u.name, u.email);
+        if (typeof setUserRole === 'function') setUserRole('student');
+        if (typeof window.__syncUserPrefsToUi === 'function') window.__syncUserPrefsToUi(u);
+        if (typeof window.__maybePromptNewUserQuiz === 'function') window.__maybePromptNewUserQuiz(u);
+      }
+      if (typeof renderNavLinks === 'function') renderNavLinks();
+    } catch (e) { }
+  }
+
+  async function fetchBackendRecommendations(token) {
+    const tok = token || localStorage.getItem('booknexus_token') || authToken || '';
+    if (!tok) return [];
+    try {
+      const res = await fetch(`${API_BASE}/recommendations?limit=24`, {
+        headers: { 'Authorization': 'Bearer ' + tok }
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json && json.success && Array.isArray(json.data)) {
+        window.__backendRecs = json.data;
+        if (typeof window.nxRefreshRecommendations === 'function') window.nxRefreshRecommendations();
+        return json.data;
+      }
+    } catch (e) { }
+    return [];
+  }
+
+  window.__syncUserPrefsToUi = function (user) {
+    if (!user || user.role === 'admin' || user.role === 'librarian') return;
+    if (typeof window.nxSyncPreferencesFromBackend === 'function') {
+      try { window.nxSyncPreferencesFromBackend(user); } catch (e) { }
+    }
+    fetchBackendRecommendations(user.token);
+  };
+
+  window.__syncPrefsToBackend = async function (genres, dept, quizAnswers) {
+    const tok = localStorage.getItem('booknexus_token') || authToken || '';
+    if (!tok) return;
+    try {
+      const payload = {
+        preferences: {
+          genres: Array.isArray(genres) ? genres : [],
+          subjects: dept ? [dept] : []
+        },
+        ...(quizAnswers && typeof quizAnswers === 'object' ? { quizAnswers } : {})
+      };
+      const res = await fetch(`${API_BASE}/auth/preferences`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + tok
+        },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json && json.success) {
+        try {
+          const cur = JSON.parse(localStorage.getItem('currentUser') || '{}');
+          cur.preferences = json.data || payload.preferences;
+          if (json.quizCompleted !== undefined) cur.quizCompleted = json.quizCompleted;
+          if (json.quizAnswers) cur.quizAnswers = json.quizAnswers;
+          localStorage.setItem('currentUser', JSON.stringify(cur));
+          window.bnSessionUser = cur;
+        } catch (e) { }
+        await fetchBackendRecommendations(tok);
+      }
+    } catch (e) { }
+  };
+
+  window.__maybePromptNewUserQuiz = function (user) {
+    if (!user || user.role !== 'student') return;
+    const hasGenres = Array.isArray(user.preferences?.genres) && user.preferences.genres.length > 0;
+    if (user.quizCompleted === true || hasGenres) return;
+    if (document.getElementById('nxQuizPromptModal')) return;
+
+    const modal = document.createElement('div');
+    modal.id = 'nxQuizPromptModal';
+    modal.className = 'fixed inset-0 z-[190] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4';
+    modal.innerHTML = `
+      <div class="bg-brand-ivory dark:bg-brand-darkSurface rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 relative border border-brand-rosewood/20 dark:border-brand-darkBorder shadow-2xl">
+        <span class="text-[11px] font-bold uppercase tracking-widest text-brand-dustyRose block mb-1">Personalize Your Feed</span>
+        <h3 class="font-display text-2xl font-bold text-brand-rosewood dark:text-white mb-1">Quick Reading Discovery Quiz</h3>
+        <p class="text-xs text-gray-500 mb-4">Answer 6 quick questions so Book NEXUS can tailor your Home &amp; Browse recommendations.</p>
+        <div id="nxQuizPromptHost" class="space-y-3 mb-4"></div>
+        <p id="nxQuizPromptErr" class="text-xs font-bold text-red-600 mb-3" hidden></p>
+        <div class="flex items-center justify-end gap-3">
+          <button type="button" id="nxQuizPromptSave" class="w-full bg-brand-rosewood text-white text-xs font-bold py-3 rounded-full shadow hover:bg-brand-rosewoodHover">Save Preferences &amp; Show Recommendations</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const quizAnswers = { 0: ['a'], 1: ['a'], 2: ['a'], 3: ['a'], 4: ['a'], 5: ['a'] };
+
+    function renderPromptQuiz() {
+      const host = document.getElementById('nxQuizPromptHost');
+      if (!host) return;
+      host.innerHTML = QUIZ_QUESTIONS.map((Q, qi) => {
+        const sel = quizAnswers[qi] || [];
+        return `<div class="p-3 bg-brand-parchment/50 dark:bg-brand-darkCard rounded-2xl border border-brand-rosewood/15">
+          <p class="font-bold text-xs text-brand-rosewood dark:text-white mb-2">Q${qi + 1}. ${escapeHtml(Q.q)}</p>
+          <div class="grid grid-cols-1 gap-1.5">
+            ${Q.opts.map(([oid, lbl]) => {
+              const on = sel.includes(oid);
+              return `<button type="button" data-qi="${qi}" data-oid="${escapeHtml(oid)}" class="text-left px-3 py-2 rounded-xl text-xs border transition-all ${on ? 'bg-brand-rosewood text-white border-brand-rosewood font-bold' : 'bg-white/80 dark:bg-brand-darkSurface text-gray-700 dark:text-gray-200 border-brand-rosewood/15'}">${escapeHtml(oid.toUpperCase())}. ${escapeHtml(lbl)}</button>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }).join('');
+      host.querySelectorAll('button[data-qi]').forEach(btn => {
+        btn.onclick = () => {
+          const qi = Number(btn.getAttribute('data-qi'));
+          const oid = btn.getAttribute('data-oid');
+          const cur = quizAnswers[qi] || [];
+          const idx = cur.indexOf(oid);
+          if (idx >= 0) { if (cur.length > 1) cur.splice(idx, 1); }
+          else cur.push(oid);
+          quizAnswers[qi] = cur;
+          renderPromptQuiz();
+        };
+      });
+    }
+    renderPromptQuiz();
+
+    const saveBtn = document.getElementById('nxQuizPromptSave');
+    if (saveBtn) {
+      saveBtn.onclick = async () => {
+        const errEl = document.getElementById('nxQuizPromptErr');
+        if (errEl) errEl.hidden = true;
+        const tok = localStorage.getItem('booknexus_token') || authToken || '';
+        if (!tok) { modal.remove(); return; }
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving Preferences…';
+        try {
+          const res = await fetch(`${API_BASE}/auth/preferences`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+            body: JSON.stringify({ quizAnswers })
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.success) {
+            if (errEl) { errEl.textContent = (json && json.message) || 'Could not save quiz.'; errEl.hidden = false; }
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Save Preferences & Show Recommendations';
+            return;
+          }
+          const updatedUser = Object.assign({}, user, {
+            preferences: json.data || user.preferences,
+            quizCompleted: true,
+            quizAnswers: json.quizAnswers || quizAnswers
+          });
+          localStorage.setItem('currentUser', JSON.stringify(updatedUser));
+          window.bnSessionUser = updatedUser;
+          window.__syncUserPrefsToUi(updatedUser);
+          modal.remove();
+          if (typeof showToast === 'function') showToast('Preferences saved! Your For You feed is now personalized.', 'success');
+        } catch (e) {
+          if (errEl) { errEl.textContent = 'Network error. Please try again.'; errEl.hidden = false; }
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Save Preferences & Show Recommendations';
+        }
+      };
+    }
+  };
+
   function runBridgeBoot() {
     installGlobalAuth401Handler();
+    restoreStoredAuthSession();
     setupRealData();
     hookAuth();
+    hookAdminAuthManagement();
     hookRentalBlockchain();
     hookEmailNotifications();
     initCampusPaymentSystem();

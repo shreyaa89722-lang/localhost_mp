@@ -6,7 +6,7 @@ let mongodInstance = null;
 
 const connectDB = async () => {
   const isProduction = process.env.NODE_ENV === "production";
-  const uri = process.env.MONGO_URI;
+  const uri = process.env.MONGO_URI || (isProduction ? process.env.ATLAS_MONGO_URI : "");
   const isAtlas = uri && uri.startsWith("mongodb") && !uri.includes("127.0.0.1") && !uri.includes("localhost");
 
   if (!uri) {
