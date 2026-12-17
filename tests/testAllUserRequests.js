@@ -1,4 +1,4 @@
-const puppeteer = require('./backend/node_modules/puppeteer-core');
+const puppeteer = require('../backend/node_modules/puppeteer-core');
 const path = require('path');
 
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
@@ -128,7 +128,7 @@ async function testAll() {
     console.log('5. Interactive Quiz Question Active Check:', interactiveQuizCheck);
 
     // Capture screenshot of the quiz active in Step 2!
-    const screenshotPath = path.join(__dirname, 'quiz_part_verified.png');
+    const screenshotPath = path.join(__dirname, '..', 'docs', 'screenshots', 'quiz_part_verified.png');
     await page.screenshot({ path: screenshotPath });
     console.log('📸 Screenshot saved to:', screenshotPath);
 

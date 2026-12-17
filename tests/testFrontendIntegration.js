@@ -1,4 +1,4 @@
-const puppeteer = require('./backend/node_modules/puppeteer-core');
+const puppeteer = require('../backend/node_modules/puppeteer-core');
 const path = require('path');
 
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
@@ -96,7 +96,7 @@ async function testFrontend() {
     await new Promise(r => setTimeout(r, 2000));
 
     // Take screenshot of page
-    const screenshotPath = path.join(__dirname, 'frontend_verified.png');
+    const screenshotPath = path.join(__dirname, '..', 'docs', 'screenshots', 'frontend_verified.png');
     await page.screenshot({ path: screenshotPath });
     console.log('📸 Screenshot saved to:', screenshotPath);
 

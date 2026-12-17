@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+**/node_modules/
 
 # Database data files
 backend/data/
@@ -15,11 +16,18 @@ backend/config/.active_mongo_uri
 frontend/dist/
 dist/
 .vercel/
+.vercel
 
-# Environment variables
+# Environment variables (keep real secrets local only)
 .env
 .env.local
 .env.*.local
+**/.env
+**/.env.local
+**/.env.*.local
+**/.env.*
+!.env.example
+!**/.env.example
 
 # OS / Editor files
 .DS_Store
@@ -28,13 +36,15 @@ desktop.ini
 *.log
 .claude/
 
-# Hardhat / Blockchain build files
+# Hardhat / Contracts build files
+contracts/artifacts/
+contracts/cache/
 blockchain/artifacts/
 blockchain/cache/
-.vercel
 
 # Temporary screenshots & scratch files
 *.png
+docs/screenshots/
 scratch/
 frontend/*2026*.html
 test-results/

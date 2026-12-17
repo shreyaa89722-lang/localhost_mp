@@ -1,4 +1,4 @@
-const puppeteer = require('./backend/node_modules/puppeteer-core');
+const puppeteer = require('../backend/node_modules/puppeteer-core');
 const path = require('path');
 
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
@@ -122,7 +122,7 @@ async function runTestSuite() {
       `Stored Email: ${postSignIn.storedEmail}, Token: ${postSignIn.hasToken}`);
 
     // Take screenshot after first Google sign in
-    const shot1 = path.join(__dirname, 'google_signed_in_verified.png');
+    const shot1 = path.join(__dirname, '..', 'docs', 'screenshots', 'google_signed_in_verified.png');
     await page.screenshot({ path: shot1 });
     console.log('📸 Screenshot saved to:', shot1);
 
@@ -272,7 +272,7 @@ async function runTestSuite() {
       `Stored Email: "${postOtherSignIn.storedEmail}"`);
 
     // Screenshot of second account signed in
-    const shot2 = path.join(__dirname, 'google_switched_account_verified.png');
+    const shot2 = path.join(__dirname, '..', 'docs', 'screenshots', 'google_switched_account_verified.png');
     await page.screenshot({ path: shot2 });
     console.log('📸 Screenshot saved to:', shot2);
 

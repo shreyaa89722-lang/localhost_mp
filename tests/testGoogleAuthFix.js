@@ -1,4 +1,4 @@
-const puppeteer = require('./backend/node_modules/puppeteer-core');
+const puppeteer = require('../backend/node_modules/puppeteer-core');
 const path = require('path');
 
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
@@ -72,7 +72,7 @@ async function testGoogleAuthFix() {
     console.log('Button Styles Verification:', buttonStyles);
 
     // Save screenshot of the auth modal with the restored uniform shape
-    const screenshot1 = path.join(__dirname, 'modal_shape_fixed.png');
+    const screenshot1 = path.join(__dirname, '..', 'docs', 'screenshots', 'modal_shape_fixed.png');
     await page.screenshot({ path: screenshot1 });
     console.log('📸 Auth modal screenshot saved to:', screenshot1);
 
@@ -96,7 +96,7 @@ async function testGoogleAuthFix() {
     console.log('Google View State:', googleViewState);
 
     // Save screenshot of the Google account selector
-    const screenshot2 = path.join(__dirname, 'google_account_view.png');
+    const screenshot2 = path.join(__dirname, '..', 'docs', 'screenshots', 'google_account_view.png');
     await page.screenshot({ path: screenshot2 });
     console.log('📸 Google account view screenshot saved to:', screenshot2);
 

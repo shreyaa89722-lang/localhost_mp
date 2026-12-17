@@ -1,8 +1,8 @@
-const puppeteer = require('./backend/node_modules/puppeteer-core');
+const puppeteer = require('../backend/node_modules/puppeteer-core');
 const path = require('path');
-const dotenv = require('./backend/node_modules/dotenv');
+const dotenv = require('../backend/node_modules/dotenv');
 
-dotenv.config({ path: path.join(__dirname, 'backend/.env') });
+dotenv.config({ path: path.join(__dirname, '..', 'backend', '.env') });
 
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 

@@ -74,7 +74,7 @@ node verifyRealDelivery.js your-email@domain.com
 Verify that Google Sign-In, token storage, and account switching maintain 100% operational integrity:
 
 ```bash
-node testGoogleAuthFullSuite.js
+node tests/testGoogleAuthFullSuite.js
 ```
 
 Expected result:

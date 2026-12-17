@@ -69,11 +69,31 @@ node verifyRealDelivery.js your-email@example.com
 
 ---
 
+## 📁 Repository Structure
+
+```
+booknexus/
+├── api/          # Vercel serverless entrypoint (api/index.js)
+├── backend/      # Express REST API, Mongoose models, Resend outbox & recommendation engine
+├── contracts/    # Solidity BookRental smart contract, Hardhat config & tests
+├── docs/         # Architecture, setup, API, integration & testing guides
+├── e2e/          # Isolated Playwright end-to-end test harness
+├── frontend/     # React 18 + Vite web application (and frontend/preview legacy HTML demos)
+├── scripts/      # Environment & case-sensitivity check utilities
+├── tests/        # API contract, auth, onboarding & browser test suites
+├── .env.example  # Root environment variable template (copy to .env locally)
+├── server.js     # Root Express launcher (for Render / local full-stack runs)
+├── vercel.json   # Vercel deployment routing & build configuration
+└── render.yaml   # Render backend deployment specification
+```
+
+---
+
 ## 📚 Documentation Directory
 
-- [SETUP.md](SETUP.md) — Comprehensive installation and DNS domain verification guide.
-- [FEATURES.md](FEATURES.md) — Detailed catalog of all 23 email event templates and circulation features.
-- [ARCH.md](ARCH.md) — System architecture, Outbox pattern, and workflow diagrams.
-- [API.md](API.md) — Complete REST API reference for authentication, circulation, and email endpoints.
-- [TESTING.md](TESTING.md) — Quality assurance procedures and test coverage matrices.
-- [INTEGRATIONS.md](INTEGRATIONS.md) — Resend, Google OAuth, MongoDB, and smart contract integrations.
+- [docs/SETUP.md](docs/SETUP.md) — Comprehensive installation and DNS domain verification guide.
+- [docs/FEATURES.md](docs/FEATURES.md) — Detailed catalog of all 23 email event templates and circulation features.
+- [docs/ARCH.md](docs/ARCH.md) — System architecture, Outbox pattern, and workflow diagrams.
+- [docs/API.md](docs/API.md) — Complete REST API reference for authentication, circulation, and email endpoints.
+- [docs/TESTING.md](docs/TESTING.md) — Quality assurance procedures and test coverage matrices.
+- [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) — Resend, Google OAuth, MongoDB, and smart contract integrations.
